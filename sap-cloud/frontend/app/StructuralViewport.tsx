@@ -1,11 +1,54 @@
 "use client";
 
-import { useMemo } from "react";
+import { Component, type ErrorInfo, type ReactNode, useMemo } from "react";
 import { Canvas } from "@react-three/fiber";
 import { Grid, OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
 
 import type { DesignCheck, StructuralModelPayload } from "../lib/api";
+
+class ViewportErrorBoundary extends Component<
+  { children: ReactNode },
+  { hasError: boolean; message: string }
+> {
+  state = { hasError: false, message: "" };
+
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, message: error.message || "WebGL viewport unavailable." };
+  }
+
+  componentDidCatch(_error: Error, _info: ErrorInfo) {
+    // Handled gracefully by fallback UI so the rest of the studio remains usable.
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div
+          style={{
+            display: "flex",
+            height: "100%",
+            width: "100%",
+            alignItems: "center",
+            justifyContent: "center",
+            flexDirection: "column",
+            gap: "0.5rem",
+            background: "#0b1220",
+            color: "#94a3b8",
+            padding: "2rem",
+            textAlign: "center",
+            fontSize: "0.9rem",
+          }}
+        >
+          <strong style={{ color: "#e2e8f0" }}>3D WebGL viewport unavailable</strong>
+          <span>{this.state.message}</span>
+          <span>Analysis, AI agent, and design table remain fully active.</span>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 interface RenderedMember {
   id: string;
@@ -119,46 +162,48 @@ export default function StructuralViewport({
   }, [activeModel, selected, designChecks]);
 
   return (
-    <Canvas camera={{ position: [center[0] + 7, center[1] + 4.5, center[2] + 8], fov: 46 }}>
-      <color attach="background" args={["#0b1220"]} />
-      <ambientLight intensity={1.1} />
-      <directionalLight position={[8, 12, 6]} intensity={1.3} />
-      <Grid
-        args={[28, 28]}
-        position={[center[0], -0.01, center[2]]}
-        cellColor="#1e293b"
-        sectionColor="#334155"
-        fadeDistance={36}
-      />
-      {joints.map((joint) => (
-        <group key={joint.id} position={joint.position}>
-          <mesh>
-            <sphereGeometry args={[0.095, 16, 16]} />
-            <meshStandardMaterial color="#e2e8f0" roughness={0.35} />
-          </mesh>
-          {joint.isRestrained && (
-            <mesh position={[0, -0.18, 0]}>
-              <coneGeometry args={[0.24, 0.28, 4]} />
-              <meshStandardMaterial color="#64748b" roughness={0.5} metalness={0.2} />
+    <ViewportErrorBoundary>
+      <Canvas camera={{ position: [center[0] + 7, center[1] + 4.5, center[2] + 8], fov: 46 }}>
+        <color attach="background" args={["#0b1220"]} />
+        <ambientLight intensity={1.1} />
+        <directionalLight position={[8, 12, 6]} intensity={1.3} />
+        <Grid
+          args={[28, 28]}
+          position={[center[0], -0.01, center[2]]}
+          cellColor="#1e293b"
+          sectionColor="#334155"
+          fadeDistance={36}
+        />
+        {joints.map((joint) => (
+          <group key={joint.id} position={joint.position}>
+            <mesh>
+              <sphereGeometry args={[0.095, 16, 16]} />
+              <meshStandardMaterial color="#e2e8f0" roughness={0.35} />
             </mesh>
-          )}
-        </group>
-      ))}
-      {members.map((member) => (
-        <mesh
-          key={member.id}
-          position={member.midpoint}
-          quaternion={member.quaternion}
-          onClick={(event) => {
-            event.stopPropagation();
-            onSelect(member.id);
-          }}
-        >
-          <boxGeometry args={[0.16, member.length, 0.2]} />
-          <meshStandardMaterial color={member.color} roughness={0.32} metalness={0.28} />
-        </mesh>
-      ))}
-      <OrbitControls makeDefault target={center} />
-    </Canvas>
+            {joint.isRestrained && (
+              <mesh position={[0, -0.18, 0]}>
+                <coneGeometry args={[0.24, 0.28, 4]} />
+                <meshStandardMaterial color="#64748b" roughness={0.5} metalness={0.2} />
+              </mesh>
+            )}
+          </group>
+        ))}
+        {members.map((member) => (
+          <mesh
+            key={member.id}
+            position={member.midpoint}
+            quaternion={member.quaternion}
+            onClick={(event) => {
+              event.stopPropagation();
+              onSelect(member.id);
+            }}
+          >
+            <boxGeometry args={[0.16, member.length, 0.2]} />
+            <meshStandardMaterial color={member.color} roughness={0.32} metalness={0.28} />
+          </mesh>
+        ))}
+        <OrbitControls makeDefault target={center} />
+      </Canvas>
+    </ViewportErrorBoundary>
   );
 }
