@@ -20,14 +20,37 @@ from sap_cloud_shared import (
     WShapeSection,
 )
 
+# Published AISC Steel Construction Manual W-shape section properties in canonical SI:
+# area [m^2], depth [m], ix [m^4] (strong axis), iy [m^4] (weak axis), j [m^4] (torsion), weight [N/m].
 W_SHAPE_CATALOG: dict[str, dict[str, float]] = {
+    "W8X18": {"area": 0.00339, "depth": 0.207, "ix": 2.58e-5, "iy": 3.32e-6, "j": 7.16e-8, "weight": 263.0},
     "W8X24": {"area": 0.00455, "depth": 0.207, "ix": 3.44e-5, "iy": 7.62e-6, "j": 1.44e-7, "weight": 356.0},
+    "W8X31": {"area": 0.00589, "depth": 0.203, "ix": 4.58e-5, "iy": 1.54e-5, "j": 2.23e-7, "weight": 452.0},
+    "W8X48": {"area": 0.00910, "depth": 0.216, "ix": 7.66e-5, "iy": 2.53e-5, "j": 8.16e-7, "weight": 701.0},
+    "W10X22": {"area": 0.00419, "depth": 0.259, "ix": 4.91e-5, "iy": 4.74e-6, "j": 9.95e-8, "weight": 321.0},
     "W10X33": {"area": 0.00626, "depth": 0.247, "ix": 7.12e-5, "iy": 1.52e-5, "j": 2.42e-7, "weight": 484.0},
+    "W10X49": {"area": 0.00929, "depth": 0.254, "ix": 1.13e-4, "iy": 3.89e-5, "j": 5.79e-7, "weight": 715.0},
+    "W10X60": {"area": 0.01135, "depth": 0.259, "ix": 1.42e-4, "iy": 4.83e-5, "j": 1.03e-6, "weight": 876.0},
+    "W12X26": {"area": 0.00494, "depth": 0.310, "ix": 8.49e-5, "iy": 7.20e-6, "j": 1.25e-7, "weight": 379.0},
     "W12X40": {"area": 0.00758, "depth": 0.303, "ix": 1.28e-4, "iy": 1.84e-5, "j": 3.97e-7, "weight": 587.0},
+    "W12X53": {"area": 0.01006, "depth": 0.307, "ix": 1.77e-4, "iy": 3.99e-5, "j": 6.58e-7, "weight": 773.0},
+    "W12X65": {"area": 0.01232, "depth": 0.307, "ix": 2.22e-4, "iy": 7.24e-5, "j": 9.07e-7, "weight": 949.0},
+    "W12X79": {"area": 0.01497, "depth": 0.315, "ix": 2.76e-4, "iy": 8.99e-5, "j": 1.60e-6, "weight": 1153.0},
+    "W14X30": {"area": 0.00571, "depth": 0.351, "ix": 1.21e-4, "iy": 8.16e-6, "j": 1.58e-7, "weight": 438.0},
     "W14X48": {"area": 0.00910, "depth": 0.350, "ix": 2.01e-4, "iy": 2.14e-5, "j": 6.03e-7, "weight": 701.0},
+    "W14X61": {"area": 0.01155, "depth": 0.353, "ix": 2.66e-4, "iy": 4.45e-5, "j": 9.12e-7, "weight": 890.0},
+    "W14X90": {"area": 0.01710, "depth": 0.356, "ix": 4.16e-4, "iy": 1.51e-4, "j": 1.69e-6, "weight": 1313.0},
+    "W16X36": {"area": 0.00684, "depth": 0.404, "ix": 1.86e-4, "iy": 1.02e-5, "j": 2.27e-7, "weight": 525.0},
     "W16X57": {"area": 0.01080, "depth": 0.417, "ix": 3.15e-4, "iy": 1.80e-5, "j": 9.24e-7, "weight": 832.0},
+    "W18X40": {"area": 0.00761, "depth": 0.455, "ix": 2.55e-4, "iy": 7.95e-6, "j": 3.37e-7, "weight": 584.0},
+    "W18X50": {"area": 0.00948, "depth": 0.457, "ix": 3.33e-4, "iy": 1.67e-5, "j": 5.16e-7, "weight": 730.0},
     "W18X76": {"area": 0.01440, "depth": 0.463, "ix": 5.54e-4, "iy": 6.33e-5, "j": 1.18e-6, "weight": 1110.0},
+    "W21X44": {"area": 0.00839, "depth": 0.526, "ix": 3.51e-4, "iy": 8.62e-6, "j": 3.20e-7, "weight": 642.0},
+    "W21X62": {"area": 0.01181, "depth": 0.533, "ix": 5.54e-4, "iy": 2.39e-5, "j": 7.62e-7, "weight": 905.0},
+    "W24X55": {"area": 0.01045, "depth": 0.599, "ix": 5.62e-4, "iy": 1.21e-5, "j": 4.91e-7, "weight": 803.0},
     "W24X68": {"area": 0.01297, "depth": 0.603, "ix": 7.62e-4, "iy": 2.93e-5, "j": 7.78e-7, "weight": 993.0},
+    "W24X84": {"area": 0.01594, "depth": 0.612, "ix": 9.86e-4, "iy": 3.93e-5, "j": 1.54e-6, "weight": 1226.0},
+    "W24X104": {"area": 0.01974, "depth": 0.612, "ix": 1.29e-3, "iy": 1.08e-4, "j": 1.96e-6, "weight": 1518.0},
 }
 
 

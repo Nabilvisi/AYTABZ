@@ -1,0 +1,21 @@
+# Render Blueprint for SAP-Cloud FastAPI Backend
+# In Render Dashboard: connect repo Nabilvisi/AYTABZ and configure this blueprint (or point to sap-cloud/render.yaml).
+services:
+  - type: web
+    name: sap-cloud-backend
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerContext: sap-cloud
+    dockerfilePath: sap-cloud/backend/Dockerfile
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: ALLOWED_ORIGINS
+        sync: false # Set to your Vercel frontend URL, e.g. https://your-app.vercel.app
+      - key: GEMINI_API_KEY
+        sync: false # Optional; falls back to deterministic solver-in-the-loop mode if unset
+      - key: SAP_LLM_PROVIDER
+        value: gemini
+      - key: SAP_LLM_MODEL
+        value: gemini-2.5-flash

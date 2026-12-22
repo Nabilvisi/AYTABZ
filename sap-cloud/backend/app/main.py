@@ -1,4 +1,7 @@
+import os
+
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 
 from .s2k import parse_s2k, serialize_s2k
@@ -8,10 +11,29 @@ from .analysis import linear_static, response_spectrum
 from .nonlinear import p_delta, pushover
 from .design import check_steel_member, design_reinforced_concrete, optimize_steel_section
 
+
+def _parse_allowed_origins() -> list[str]:
+    raw = os.getenv(
+        "ALLOWED_ORIGINS",
+        "http://localhost:3000,http://127.0.0.1:3000",
+    )
+    origins = [origin.strip().rstrip("/") for origin in raw.split(",") if origin.strip()]
+    return origins or ["http://localhost:3000", "http://127.0.0.1:3000"]
+
+
 app = FastAPI(
     title="SAP Cloud API",
     version="0.1.0",
     description="Clean-room structural analysis and design API.",
+)
+
+allowed_origins = _parse_allowed_origins()
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=allowed_origins,
+    allow_credentials="*" not in allowed_origins,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 jobs = SolverJobRunner()

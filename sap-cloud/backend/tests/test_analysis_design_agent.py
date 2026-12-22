@@ -1,6 +1,6 @@
 from app.agent import prompt_to_structural_model, run_agent, validate_structural_sanity
 from app.analysis import response_spectrum
-from app.design import check_steel_member, design_reinforced_concrete, optimize_steel_section
+from app.design import AISC_W_SHAPES, check_steel_member, design_reinforced_concrete, optimize_steel_section
 from app.nonlinear import p_delta, pushover
 from sap_cloud_shared import StructuralModel
 
@@ -37,11 +37,10 @@ def test_nonlinear_results_are_convergent() -> None:
 def test_steel_and_concrete_design_checks() -> None:
     steel = check_steel_member("B1", 100e3, 10e3)
     assert steel.status in ("PASS", "FAIL")
-    assert optimize_steel_section(100e3, 10e3) in (
-        "W8X24",
-        "W10X33",
-        "W12X40",
-    )
+    chosen = optimize_steel_section(100e3, 10e3)
+    assert chosen in AISC_W_SHAPES
+    assert check_steel_member("B1", 100e3, 10e3, designation=chosen).status == "PASS"
+    assert chosen == "W8X18"
     concrete = design_reinforced_concrete("C1", 0.4, 0.6, 180e3, 80e3)
     assert concrete.required_flexural_steel >= 0
 

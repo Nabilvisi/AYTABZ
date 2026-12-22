@@ -374,7 +374,7 @@ def serialize_s2k(model: StructuralModel, unit_system: str = "SI") -> str:
             [
                 (
                     material.id,
-                    material.name,
+                    f'"{material.name}"',
                     format(convert(material.elastic_modulus, "stress", "SI", unit_system_typed), ".12g"),
                     format(convert(material.shear_modulus, "stress", "SI", unit_system_typed), ".12g"),
                     format(material.poisson_ratio, ".12g"),
@@ -474,7 +474,7 @@ def serialize_s2k(model: StructuralModel, unit_system: str = "SI") -> str:
         _table(
             "LOAD PATTERN DEFINITIONS",
             "PatternID Type Name SelfWeightMultiplier",
-            [(pattern.id, pattern.type, pattern.name, format(pattern.self_weight_multiplier, ".12g")) for pattern in model.load_patterns],
+            [(pattern.id, pattern.type, f'"{pattern.name}"', format(pattern.self_weight_multiplier, ".12g")) for pattern in model.load_patterns],
         ),
         _table(
             "LOAD CASE DEFINITIONS",
@@ -482,7 +482,7 @@ def serialize_s2k(model: StructuralModel, unit_system: str = "SI") -> str:
             [
                 (
                     load_case.id,
-                    load_case.name,
+                    f'"{load_case.name}"',
                     " ".join(f"{factor:.12g}*{pattern_id}" for pattern_id, factor in load_case.load_patterns.items()),
                 )
                 for load_case in model.load_cases
@@ -515,7 +515,7 @@ def serialize_s2k(model: StructuralModel, unit_system: str = "SI") -> str:
             [
                 (
                     combination.id,
-                    combination.name,
+                    f'"{combination.name}"',
                     " ".join(f"{factor:.12g}*{case_id}" for case_id, factor in combination.factors.items()),
                 )
                 for combination in model.combinations

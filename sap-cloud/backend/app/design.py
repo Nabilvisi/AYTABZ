@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .fea_kernel import W_SHAPE_CATALOG
+
 
 class SteelCheckResult(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -22,11 +24,7 @@ class ConcreteCheckResult(BaseModel):
     status: str
 
 
-AISC_W_SHAPES = {
-    "W8X24": {"area": 0.00455, "depth": 0.207, "ix": 1.89e-5, "weight": 356.0},
-    "W10X33": {"area": 0.00626, "depth": 0.247, "ix": 4.02e-5, "weight": 484.0},
-    "W12X40": {"area": 0.00758, "depth": 0.310, "ix": 7.41e-5, "weight": 587.0},
-}
+AISC_W_SHAPES = W_SHAPE_CATALOG
 
 
 def aisc_slenderness(length: float, radius_of_gyration: float) -> float:

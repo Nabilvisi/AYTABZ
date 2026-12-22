@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sap_cloud_shared import StructuralModel
 
 from .analysis import linear_static, modal_analysis
-from .design import check_steel_member, optimize_steel_section
+from .design import AISC_W_SHAPES, check_steel_member, optimize_steel_section
 from .s2k import parse_s2k
 
 
@@ -302,7 +302,7 @@ def run_agent(
                 moment = max(abs(forces[4]), abs(forces[5]))
                 sec = next((s for s in model.frame_sections if s.id == frame.section_id), None)
                 designation = getattr(sec, "designation", "W12X40")
-                if designation.upper() not in ("W8X24", "W10X33", "W12X40"):
+                if designation.upper() not in AISC_W_SHAPES:
                     designation = "W12X40"
                 check = check_steel_member(frame.id, axial, moment, designation=designation)
                 design_checks.append(check.model_dump())

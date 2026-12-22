@@ -1,0 +1,33 @@
+# Fly.io configuration for SAP-Cloud FastAPI Backend
+# Deploy from inside `sap-cloud/` so `shared/python` is included in the Docker build context:
+#   fly deploy --config fly.toml
+app = "sap-cloud-api"
+primary_region = "sin"
+
+[build]
+  dockerfile = "backend/Dockerfile"
+
+[env]
+  PORT = "8000"
+  SAP_LLM_PROVIDER = "gemini"
+  SAP_LLM_MODEL = "gemini-2.5-flash"
+
+[http_service]
+  internal_port = 8000
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+  processes = ["app"]
+
+  [[http_service.checks]]
+    grace_period = "10s"
+    interval = "30s"
+    method = "GET"
+    timeout = "5s"
+    path = "/health"
+
+[[vm]]
+  memory = "512mb"
+  cpu_kind = "shared"
+  cpus = 1
