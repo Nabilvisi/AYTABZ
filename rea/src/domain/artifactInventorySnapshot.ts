@@ -1,0 +1,21 @@
+import type {
+  ArtifactInventoryCoverage,
+  ArtifactInventoryResult,
+  ArtifactNode,
+  IntegrityContradiction,
+} from "./artifactGraph.js";
+
+export type ArtifactInventorySnapshot = {
+  readonly manifest: ArtifactInventoryResult["manifest"];
+  readonly root_digest?: ArtifactInventoryResult["root_digest"];
+  readonly nodes: readonly ArtifactNode[];
+  readonly occurrences: ArtifactInventoryResult["occurrences"];
+  readonly edges: ArtifactInventoryResult["edges"];
+  readonly provenance: ReadonlyArray<
+    ArtifactInventoryResult["provenance"][number]
+  >;
+  readonly integrity_contradictions: readonly IntegrityContradiction[];
+  readonly ines?: ArtifactInventoryResult["ines"];
+  readonly coverage: ArtifactInventoryCoverage;
+  readonly limitations: readonly string[];
+};

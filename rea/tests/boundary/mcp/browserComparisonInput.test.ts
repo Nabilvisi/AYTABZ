@@ -1,0 +1,315 @@
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import {
+  McpServer,
+  STDIO_DEFAULT_MAX_BUFFER_SIZE,
+} from "@modelcontextprotocol/server";
+import { Ajv2020 } from "ajv/dist/2020.js";
+import { describe, expect, it } from "vitest";
+
+import { compareWebCaptureEvidence } from "../../../src/application/BrowserObservationService.js";
+import { CdpBrowserProvider } from "../../../src/browser/CdpBrowserProvider.js";
+import { toolContract } from "../../../src/contracts/toolContracts.js";
+import {
+  browserCaptureComparisonInputSchema,
+  compareBrowserCaptures,
+} from "../../../src/domain/browserCaptureComparison.js";
+import { inspectWebPageInputSchema } from "../../../src/domain/browserObservation.js";
+import { browserScenarioCaptureSchema } from "../../../src/domain/browserScenarioCapture.js";
+import { createToolResultDelivery } from "../../../src/server/toolResult.js";
+import { toolRegistrationOptions } from "../../../src/server/toolRegistrationOptions.js";
+import { startFakeCdpBrowser } from "../../fixtures/fakeCdpBrowser.js";
+import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
+import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
+import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { servedToolCatalog } from "../../fixtures/servedToolCatalog.js";
+
+const delivery = createToolResultDelivery(STDIO_DEFAULT_MAX_BUFFER_SIZE);
+
+const contract = toolContract("compare_web_captures");
+
+async function capturePassivePair(
+  provider: CdpBrowserProvider,
+  browser: Awaited<ReturnType<typeof startFakeCdpBrowser>>,
+) {
+  const produced = await provider.inspectPage(
+    inspectWebPageInputSchema.parse({
+      cdp_endpoint: browser.endpoint,
+      target_id: "allowed-page",
+      allowed_origins: [browser.allowedOrigin, "https://private.example.test"],
+      observation_ms: 0,
+      include_json_body_shapes: true,
+      include_websocket_shapes: true,
+    }),
+  );
+  if (!produced.ok) throw produced.error;
+  produced.value.frames = [null, browser.allowedOrigin, ""].map(
+    (origin, index) => ({
+      frame_id: String(index),
+      parent_frame_id: null,
+      url: "about:blank",
+      origin,
+    }),
+  );
+  const reordered = structuredClone(produced.value);
+  reordered.frames.reverse();
+  return {
+    before: { inspection: produced.value },
+    after: { inspection: reordered },
+  };
+}
+
+function invalidComparisonInputs(
+  passive: Awaited<ReturnType<typeof capturePassivePair>>,
+  scenario: (typeof contract.examples)[number]["input"],
+) {
+  const scenarioCapture = browserScenarioCaptureSchema.parse(
+    scenario.before_scenario,
+  );
+  const runtimeOnlyInvalid = [
+    { before: { inspection: {} }, after: passive.after },
+    { before: passive.before, after: { ...passive.after, webmcp: {} } },
+    { before_scenario: {}, after_scenario: {} },
+    { ...scenario, before_scenario: { ...scenarioCapture, steps: [{}] } },
+    {},
+    { before: passive.before },
+    { before_scenario: scenario.before_scenario },
+  ];
+  const advertisedInvalid = [
+    { before: { inspection: "{}" }, after: passive.after },
+    {
+      before: passive.before,
+      after: { ...passive.after, webmcp: "{}" },
+    },
+    { before_scenario: "{}", after_scenario: scenarioCapture },
+    { ...passive, unexpected: true },
+    {
+      ...scenario,
+      normalization: {
+        rules: [
+          { rule_id: "bad", artifacts: [], match: "x", replacement: "y" },
+        ],
+      },
+    },
+  ];
+  return { advertisedInvalid, runtimeOnlyInvalid };
+}
+
+describe("browser comparison input boundary", () => {
+  it("advertises producer captures and agrees with SDK validation on both comparison families", async () => {
+    const browser = await startFakeCdpBrowser({ sensitiveShapes: true });
+    const server = new McpServer({ name: "capture-input", version: "0" });
+    const client = new Client(
+      { name: "capture-input", version: "0" },
+      { jsonSchemaValidator: createMcpSchemaValidation() },
+    );
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    let calls = 0;
+    const provider = new CdpBrowserProvider();
+    server.registerTool(
+      contract.name,
+      toolRegistrationOptions(contract),
+      async (input) => {
+        calls += 1;
+        const compared = await compareWebCaptureEvidence(input);
+        return compared.ok
+          ? delivery.toEvidenceToolResult(compared.value, contract, undefined)
+          : delivery.toErrorToolResult(
+              compared.error,
+              contract.returnsTargetContent,
+            );
+      },
+    );
+    try {
+      await server.connect(serverTransport);
+      await client.connect(clientTransport);
+      const advertised = (await servedToolCatalog()).find(
+        ({ name }) => name === contract.name,
+      );
+      if (advertised === undefined) throw new Error("Missing comparison tool");
+      expect(
+        Buffer.byteLength(JSON.stringify(advertised.inputSchema)),
+      ).toBeLessThanOrEqual(65_536);
+      expect(advertised.inputSchema.type).toBe("object");
+      expect(advertised.inputSchema).not.toHaveProperty("anyOf");
+      const ajv = new Ajv2020({ strict: false, validateFormats: false });
+      expect(ajv.validateSchema(advertised.inputSchema)).toBe(true);
+      const validate = ajv.compile(advertised.inputSchema);
+      const passive = await capturePassivePair(provider, browser);
+      const defaultFilledPassive = structuredClone(passive);
+      const fillDefaults = new Ajv2020({
+        strict: false,
+        validateFormats: false,
+        useDefaults: true,
+      }).compile(advertised.inputSchema);
+      expect(fillDefaults(defaultFilledPassive)).toBe(true);
+      expect(defaultFilledPassive).not.toHaveProperty("normalization");
+      const scenario = contract.examples[0]?.input;
+      if (scenario === undefined) throw new Error("Missing scenario example");
+      const withoutNormalization = Object.fromEntries(
+        Object.entries(scenario).filter(([key]) => key !== "normalization"),
+      );
+      const invalid = invalidComparisonInputs(passive, scenario);
+      expect(advertised.description).toContain(
+        "before + after; before_scenario + after_scenario + [normalization]",
+      );
+      const runtimeOnlyInvalid = [
+        ...invalid.runtimeOnlyInvalid,
+        { ...passive, ...scenario },
+        { ...passive, normalization: { rules: [] } },
+        {
+          before_scenario: scenario.before_scenario,
+          normalization: { rules: [] },
+        },
+        {
+          after_scenario: scenario.after_scenario,
+          normalization: { rules: [] },
+        },
+      ];
+      for (const { input, advertisedValid, runtimeValid } of [
+        ...[passive, defaultFilledPassive, scenario, withoutNormalization].map(
+          (input) => ({
+            input,
+            advertisedValid: true,
+            runtimeValid: true,
+          }),
+        ),
+        ...invalid.advertisedInvalid.map((input) => ({
+          input,
+          advertisedValid: false,
+          runtimeValid: false,
+        })),
+        ...runtimeOnlyInvalid.map((input) => ({
+          input,
+          advertisedValid: true,
+          runtimeValid: false,
+        })),
+      ]) {
+        expect(validate(input), JSON.stringify(validate.errors)).toBe(
+          advertisedValid,
+        );
+        expect(
+          browserCaptureComparisonInputSchema.safeParse(input).success,
+        ).toBe(runtimeValid);
+        const beforeCalls = calls;
+        const result = await client.callTool({
+          name: contract.name,
+          arguments: input,
+        });
+        expect(calls - beforeCalls).toBe(runtimeValid ? 1 : 0);
+        expect(result.isError === true).toBe(!runtimeValid);
+        if (input === scenario)
+          expect(result.structuredContent).toMatchObject({
+            normalized_result: { overall_status: "unknown" },
+          });
+        if (runtimeValid)
+          expect(result.structuredContent).toMatchObject({
+            operation: contract.name,
+            normalized_result: compareBrowserCaptures(
+              browserCaptureComparisonInputSchema.parse(input),
+            ),
+          });
+      }
+      const parsedPassive = browserCaptureComparisonInputSchema.parse(passive);
+      expect(parsedPassive).toEqual({
+        before: { ...passive.before, webmcp: null },
+        after: { ...passive.after, webmcp: null },
+      });
+      expect(compareBrowserCaptures(parsedPassive)).toMatchObject({
+        dimensions: { dom_structure: { status: "unchanged" } },
+      });
+      expect(compareBrowserCaptures(parsedPassive).overall_status).toBe(
+        "unknown",
+      );
+      const parsedScenario =
+        browserCaptureComparisonInputSchema.parse(withoutNormalization);
+      expect(parsedScenario).toHaveProperty("normalization", { rules: [] });
+      expect(compareBrowserCaptures(parsedScenario)).toMatchObject({
+        comparison_kind: "browser_scenario",
+        overall_status: "unknown",
+      });
+    } finally {
+      await Promise.allSettled([
+        client.close(),
+        server.close(),
+        browser.close(),
+      ]);
+    }
+  });
+});
+
+it("asks for one comparison pair when neither is supplied", async () => {
+  const { call } = await connectLocalToolsMcp();
+  const response = await call("compare_web_captures", {});
+  expect(parseMcpToolError(response).error.details?.issues).toEqual([
+    {
+      path: [],
+      reason: "missing_argument",
+      expected: [
+        ["before", "after"],
+        ["before_scenario", "after_scenario"],
+      ],
+      message:
+        "Provide before and after, or before_scenario and after_scenario.",
+    },
+  ]);
+});
+
+it("asks for one comparison pair when both are supplied", async () => {
+  const { call } = await connectLocalToolsMcp();
+  const reference = (digit: string) => ({
+    kind: "retained-evidence",
+    evidence_id: `ev_${digit.repeat(64)}`,
+  });
+  const passive = {
+    before: { inspection: reference("1") },
+    after: { inspection: reference("2") },
+  };
+  const scenario = {
+    before_scenario: reference("3"),
+    after_scenario: reference("4"),
+  };
+  const issues = [
+    {
+      path: [],
+      reason: "invalid_value",
+      expected: [
+        ["before", "after"],
+        ["before_scenario", "after_scenario"],
+      ],
+      message:
+        "Provide only one of these argument sets: before and after, or before_scenario and after_scenario.",
+    },
+  ];
+  for (const input of [
+    { ...passive, ...scenario },
+    { ...scenario, ...passive },
+  ]) {
+    const response = await call("compare_web_captures", input);
+    expect(parseMcpToolError(response).error.details?.issues).toEqual(issues);
+  }
+});
+
+it.each(["compare_web_captures", "compare_web_screenshots"] as const)(
+  "runs %s and reports invalid input without a browser observation provider",
+  async (name) => {
+    const { client } = await createApplicationMcpHarness();
+    const comparison = toolContract(name);
+    const fixture = comparison.examples[0];
+    if (fixture === undefined) throw new Error("Expected a comparison fixture");
+    const valid = await client.callTool({ name, arguments: fixture.input });
+    expect(valid.isError, JSON.stringify(valid.content)).not.toBe(true);
+    expect(
+      comparison.outputSchema.parse(valid.structuredContent),
+    ).toMatchObject({
+      operation: name,
+      provider: { id: "rea-cdp-browser", version: "2" },
+    });
+    const invalid = await client.callTool({ name, arguments: {} });
+    expect(parseMcpToolError(invalid).error).toMatchObject({
+      code: "invalid_request",
+      details: { operation: name, issues: expect.any(Array) },
+    });
+  },
+);

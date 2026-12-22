@@ -1,0 +1,1078 @@
+import { posix } from "node:path";
+
+import { compactStringIdentityKey } from "../../domain/compactStringIdentity.js";
+import { resolveBundleClientSdkFindings } from "../../domain/javascript/javascriptClientSdkEndpoints.js";
+import type { ApplicationNode } from "../../domain/javascript/javascriptApplicationGraphSchemas.js";
+import {
+  VITE_OUTPUT_DEPENDENCY_PREFIX,
+  type JavaScriptSourceRange,
+  type JavaScriptStaticAnalysis,
+} from "../../domain/javascript/javascriptStaticAnalysisTypes.js";
+import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptArtifactFiles.js";
+import {
+  addStaticInferenceEdge,
+  applicationRootPath,
+  applicationContainerIdentity,
+  addApplicationRootCandidate,
+  artifactLocalIdentity,
+  bundlerLookupKey,
+  createElectronRoleNode,
+  javascriptAnalysisCoverage,
+  linkElectronRoleToAsset,
+  selfReferenceOmissions,
+  sourceNodeFor,
+  type JavaScriptArtifactGraphContext,
+  type JavaScriptArtifactGraphCoverage,
+} from "./JavaScriptArtifactGraphContext.js";
+import {
+  astObservationEvidence,
+  staticInferenceEvidence,
+} from "./JavaScriptArtifactGraphEvidence.js";
+import {
+  artifactPathResolutionProperties,
+  resolveArtifactPathByContext,
+  type ArtifactPathResolution,
+} from "./JavaScriptArtifactPathResolution.js";
+import {
+  moduleResolutionModeForJavaScriptReference,
+  isJsonModuleTarget,
+  isNativeAddonModuleTarget,
+} from "../../domain/javascript/javascriptModuleResolutionMode.js";
+import { sha256Hex } from "../../kernel/sha256Hex.js";
+
+type StaticReference = JavaScriptStaticAnalysis["references"][number];
+type StaticEndpoint = JavaScriptStaticAnalysis["endpoints"][number];
+type StaticStorage = JavaScriptStaticAnalysis["storage"][number];
+type StaticRolePath = JavaScriptStaticAnalysis["role_paths"][number];
+type StaticSourceMap = JavaScriptStaticAnalysis["source_map_urls"][number];
+
+const isScriptUrlReference = (
+  kind: StaticReference["kind"],
+): kind is "worker" | "service-worker" | "worklet" =>
+  kind === "worker" || kind === "service-worker" || kind === "worklet";
+
+interface FindingInput<Value> {
+  readonly file: JavaScriptArtifactFile;
+  readonly asset: ApplicationNode;
+  readonly value: Value;
+  readonly coverage: JavaScriptArtifactGraphCoverage;
+}
+
+const findingEdgeSource = ({
+  file,
+  value,
+  coverage,
+}: FindingInput<{ readonly location: JavaScriptSourceRange }>) => ({
+  file,
+  range: value.location,
+  coverage,
+});
+
+const findingEvidenceSource = ({
+  file,
+  value,
+  coverage,
+}: FindingInput<{ readonly location: JavaScriptSourceRange }>) => ({
+  sha256: file.sha256,
+  path: file.path,
+  range: value.location,
+  coverage,
+});
+
+interface ResolvedReference {
+  readonly targetImportsUnexamined?: true;
+  readonly path: string | null;
+  readonly file: JavaScriptArtifactFile | null;
+  readonly node: ApplicationNode | null;
+  readonly limitations: readonly string[];
+  readonly resolution?: ArtifactPathResolution;
+}
+
+export function* addJavaScriptStaticFindingsSteps(
+  context: JavaScriptArtifactGraphContext,
+): Generator<void, readonly string[]> {
+  const omissions = {
+    selfReferences: 0,
+    imports: new Map<string, Set<string>>(),
+  };
+  const sdkInputUnits = context.analysis.files.flatMap(({ file, javascript }) =>
+    javascript !== null &&
+    (javascript.endpoints.some(
+      (endpoint) => endpoint.sdk_profile !== undefined,
+    ) ||
+      (javascript.sdk_clients?.length ?? 0) > 0 ||
+      (javascript.deferred_sdk_calls?.length ?? 0) > 0)
+      ? [
+          {
+            id: file.path,
+            endpoints: javascript.endpoints,
+            sdkClients: javascript.sdk_clients ?? [],
+            deferredCalls: javascript.deferred_sdk_calls ?? [],
+          },
+        ]
+      : [],
+  );
+  const resolvedSdkByPath = new Map(
+    (sdkInputUnits.length > 0
+      ? resolveBundleClientSdkFindings(sdkInputUnits)
+      : []
+    ).map((unit) => [unit.id, unit]),
+  );
+  for (const analyzed of context.analysis.files) {
+    yield;
+    const { file, javascript } = analyzed;
+    const asset = context.assetNodes.get(file.path);
+    if (javascript === null || asset === undefined) continue;
+    const coverage = javascriptAnalysisCoverage(javascript);
+    const resolvedSdk = resolvedSdkByPath.get(file.path);
+    const endpoints: readonly StaticEndpoint[] =
+      resolvedSdk === undefined
+        ? javascript.endpoints
+        : [
+            ...resolvedSdk.endpoints,
+            ...resolvedSdk.promotedCalls.map((call): StaticEndpoint => ({
+              kind: "network",
+              value: call.resolvedValue,
+              mechanism: call.mechanism,
+              sdk_profile: call.profile,
+              target_name: call.target_name,
+              binding_evidence: call.binding_evidence,
+              ...(call.method === undefined ? {} : { method: call.method }),
+              ...(call.argument_keys === undefined
+                ? {}
+                : { argument_keys: call.argument_keys }),
+              module_key: call.module_key,
+              ...(call.module_runtime === undefined
+                ? {}
+                : { module_runtime: call.module_runtime }),
+              location: call.location,
+            })),
+          ];
+    for (const value of javascript.references)
+      addReference(context, { file, asset, value, coverage }, omissions);
+    for (const value of endpoints)
+      addEndpoint(context, { file, asset, value, coverage });
+    for (const value of javascript.storage)
+      addStorage(context, { file, asset, value, coverage });
+    for (const value of javascript.source_map_urls)
+      addSourceMapEdge(context, { file, asset, value, coverage });
+  }
+  yield* propagateApplicationOwners(context, omissions.imports);
+  const possible = new Set<string>();
+  for (const roots of context.applicationPossibleRootsByContainer.values())
+    for (const root of roots) addApplicationRootCandidate(possible, root);
+  for (const gaps of context.applicationModuleGapSources.values()) {
+    for (const gap of gaps) {
+      yield;
+      for (const root of context.applicationRootsBySource.get(gap) ?? [])
+        addApplicationRootCandidate(possible, root);
+    }
+  }
+  for (const file of context.fileSet.files) {
+    yield;
+    context.applicationPossibleRootsByContainer.set(
+      applicationContainerIdentity(context.fileSet, file),
+      possible,
+    );
+  }
+  const changedRoots = changedApplicationRoots(context);
+  for (const { file, javascript } of context.analysis.files) {
+    yield;
+    const asset = context.assetNodes.get(file.path);
+    if (javascript === null || asset === undefined) continue;
+    const coverage = javascriptAnalysisCoverage(javascript);
+    for (const value of javascript.role_paths)
+      addDiscoveredRole(
+        context,
+        { file, asset, value, coverage },
+        changedRoots,
+      );
+  }
+  return selfReferenceOmissions(
+    omissions.selfReferences,
+    ["static reference", "static references"],
+    "the referencing module",
+  );
+}
+
+const changedApplicationRoots = (
+  context: JavaScriptArtifactGraphContext,
+): ReadonlySet<string> | null => {
+  const roots = new Set<string>();
+  for (const sources of context.applicationModuleGapSources.values()) {
+    for (const source of sources) {
+      const owners = context.applicationRootsBySource.get(source);
+      if (owners === undefined) continue;
+      if (owners.size >= 2) return null;
+      for (const root of owners) roots.add(root);
+    }
+  }
+  for (const { file, javascript } of context.analysis.files) {
+    if (!javascript?.electron.app_path_changes?.length) continue;
+    const owners = context.applicationRootsBySource.get(file.path);
+    if (owners === undefined) return null;
+    if (owners.size >= 2) return null;
+    for (const root of owners) roots.add(root);
+    const possibleOwners = context.applicationPossibleRootsByContainer.get(
+      applicationContainerIdentity(context.fileSet, file),
+    );
+    if (possibleOwners !== undefined) {
+      if (possibleOwners.size >= 2) return null;
+      for (const root of possibleOwners) roots.add(root);
+    }
+  }
+  return roots;
+};
+
+function* propagateApplicationOwners(
+  context: JavaScriptArtifactGraphContext,
+  imports: ReadonlyMap<string, ReadonlySet<string>>,
+): Generator<void> {
+  const pending = [...context.applicationRootsBySource.keys()];
+  while (pending.length > 0) {
+    yield;
+    const source = pending.pop();
+    if (source === undefined) break;
+    const roots = context.applicationRootsBySource.get(source);
+    if (roots === undefined) continue;
+    for (const target of imports.get(source) ?? []) {
+      yield;
+      const candidates =
+        context.applicationRootsBySource.get(target) ?? new Set<string>();
+      const previousSize = candidates.size;
+      for (const root of roots) addApplicationRootCandidate(candidates, root);
+      if (candidates.size === previousSize) continue;
+      context.applicationRootsBySource.set(target, candidates);
+      pending.push(target);
+    }
+  }
+}
+
+const findingSourceNode = (
+  context: JavaScriptArtifactGraphContext,
+  input: FindingInput<Pick<StaticReference, "module_key" | "module_runtime">>,
+): ApplicationNode =>
+  sourceNodeFor(
+    context,
+    input.file.path,
+    input.value.module_key,
+    input.value.module_runtime,
+  ) ?? input.asset;
+
+const addReference = (
+  context: JavaScriptArtifactGraphContext,
+  input: FindingInput<StaticReference>,
+  omissions: { selfReferences: number; imports: Map<string, Set<string>> },
+): void => {
+  const source = findingSourceNode(context, input);
+  const resolved =
+    input.value.specifier === null ||
+    input.value.loader_authority === "candidate"
+      ? null
+      : resolveReference(context, input.file.path, input.value, input.coverage);
+  const candidateLoader = input.value.loader_authority === "candidate";
+  const loaderEvidence = {
+    confidence: candidateLoader ? ("low" as const) : ("high" as const),
+    limitations: [
+      ...(resolved?.limitations ??
+        (candidateLoader
+          ? [
+              "The module loader is unknown, so this dependency cannot be resolved against the source file.",
+            ]
+          : [])),
+    ],
+  };
+  if (
+    input.value.operation === "load" &&
+    (input.value.kind === "static-import" ||
+      input.value.kind === "dynamic-import" ||
+      input.value.kind === "require") &&
+    (input.value.specifier === null ||
+      resolved === null ||
+      resolved.targetImportsUnexamined === true)
+  ) {
+    const container = applicationContainerIdentity(context.fileSet, input.file);
+    const gaps =
+      context.applicationModuleGapSources.get(container) ?? new Set<string>();
+    gaps.add(input.file.path);
+    context.applicationModuleGapSources.set(container, gaps);
+  }
+  if (
+    resolved !== null &&
+    resolved.path !== null &&
+    resolved.file !== null &&
+    input.value.operation === "load" &&
+    (input.value.kind === "static-import" ||
+      input.value.kind === "dynamic-import" ||
+      input.value.kind === "require")
+  ) {
+    const targets = omissions.imports.get(input.file.path) ?? new Set<string>();
+    targets.add(resolved.path);
+    omissions.imports.set(input.file.path, targets);
+  }
+  if (isScriptUrlReference(input.value.kind)) {
+    const worker = context.accumulator.addNode({
+      kind: input.value.kind,
+      identity: artifactLocalIdentity(
+        input.file.sha256,
+        input.value.path_base === undefined
+          ? input.value.kind
+          : `${input.value.kind}:${input.value.path_base}`,
+        input.value.specifier ?? input.value.expression,
+      ),
+      observations: [
+        {
+          label: input.value.specifier,
+          properties: {
+            declared_specifier: input.value.specifier,
+            ...(input.value.path_base === undefined
+              ? {}
+              : { path_base: input.value.path_base }),
+            expression: input.value.expression,
+            resolved_path: resolved?.path ?? null,
+            resolution_status: resolved?.resolution?.resolution_status ?? null,
+            ...artifactPathResolutionProperties(resolved?.resolution),
+          },
+          evidence: staticInferenceEvidence({
+            ...findingEvidenceSource(input),
+            operation:
+              input.value.kind === "worklet"
+                ? "discover-worklet"
+                : "discover-worker",
+            ...loaderEvidence,
+          }),
+        },
+      ],
+    });
+    addStaticInferenceEdge(context, {
+      source,
+      target: worker,
+      ...findingEdgeSource(input),
+      relation: "loads",
+      properties: {
+        kind: input.value.kind,
+        resolution_status: resolved?.resolution?.resolution_status ?? null,
+        ...artifactPathResolutionProperties(resolved?.resolution),
+      },
+      ...loaderEvidence,
+    });
+    if (resolved !== null && resolved.path !== null && resolved.node !== null)
+      addStaticInferenceEdge(context, {
+        source: worker,
+        target: resolved.node,
+        ...findingEdgeSource(input),
+        relation: "maps_to",
+        properties: { resolved_path: resolved.path },
+        ...loaderEvidence,
+      });
+    return;
+  }
+  if (resolved?.node?.node_id === source.node_id) {
+    omissions.selfReferences += 1;
+    return;
+  }
+  const target =
+    resolved?.node ??
+    unresolvedReferenceNode(context, input.file, input.value, input.coverage);
+  addStaticInferenceEdge(context, {
+    source,
+    target,
+    ...findingEdgeSource(input),
+    relation:
+      input.value.operation === "load" &&
+      resolved?.path != null &&
+      isNativeAddonModuleTarget(resolved.path, resolved.file?.kind)
+        ? "loads"
+        : "imports",
+    properties: {
+      kind: input.value.kind,
+      operation: input.value.operation,
+      specifier: input.value.specifier,
+      expression: input.value.expression,
+      ...(input.value.loader_authority === "candidate"
+        ? { loader_authority: "candidate" }
+        : {}),
+      resolution_base_path: input.value.resolution_base_path ?? null,
+      resolution_mode:
+        input.value.kind === "static-import" ||
+        input.value.kind === "dynamic-import" ||
+        (input.value.kind === "require" &&
+          input.value.loader_authority !== "candidate")
+          ? moduleResolutionModeForJavaScriptReference(
+              input.file.path,
+              input.value.kind,
+            )
+          : null,
+      resolved_path: resolved?.path ?? null,
+      resolution_status: resolved?.resolution?.resolution_status ?? null,
+      ...artifactPathResolutionProperties(resolved?.resolution),
+    },
+    ...loaderEvidence,
+  });
+};
+
+const addEndpoint = (
+  context: JavaScriptArtifactGraphContext,
+  input: FindingInput<StaticEndpoint>,
+): void => {
+  const source = findingSourceNode(context, input);
+  const key = compactStringIdentityKey(input.value.value);
+  const candidate = input.value.interpretation === "candidate";
+  const partial = input.value.resolution === "partial";
+  const sdkInferred =
+    !candidate && input.value.binding_evidence?.state === "inferred";
+  const sdkConfidence =
+    input.value.binding_evidence?.basis === "sdk-call-shape"
+      ? ("low" as const)
+      : ("medium" as const);
+  const sdkLimitation =
+    "The client SDK receiver is minified or resolved across chunks; the endpoint binding remains inferred.";
+  const candidateLimitation =
+    input.value.kind === "route"
+      ? "Only the property name suggests a route; the enclosing object has no router fields."
+      : "The receiver or loader identity is unproven; this network endpoint is only a candidate.";
+  const partialLimitation =
+    "The request target is not an exact literal; the endpoint value retains the unresolved source expression.";
+  const label = `${input.value.kind} ${candidate ? "endpoint candidate" : "endpoint"}`;
+  const sdkProperties = {
+    ...(input.value.method === undefined ? {} : { method: input.value.method }),
+    ...(input.value.sdk_profile === undefined
+      ? {}
+      : { sdk_profile: input.value.sdk_profile }),
+    ...(input.value.target_name === undefined
+      ? {}
+      : { target_name: input.value.target_name }),
+    ...(input.value.argument_keys === undefined
+      ? {}
+      : { argument_keys: [...input.value.argument_keys] }),
+    ...(input.value.binding_evidence === undefined
+      ? {}
+      : { binding_evidence: { ...input.value.binding_evidence } }),
+  };
+  const node = context.accumulator.addNode({
+    kind: "endpoint",
+    identity: artifactLocalIdentity(
+      input.file.sha256,
+      input.value.kind,
+      JSON.stringify([
+        input.value.interpretation ?? "literal",
+        ...(partial ? ["partial", input.value.location] : []),
+        ...(input.value.sdk_profile === undefined
+          ? []
+          : [input.value.sdk_profile, input.value.method ?? "unknown"]),
+        key,
+      ]),
+    ),
+    observations: [
+      {
+        label:
+          input.value.value.length <= label.length ? input.value.value : label,
+        properties: {
+          endpoint_kind: input.value.kind,
+          value: input.value.value,
+          mechanism: input.value.mechanism,
+          ...(candidate ? { interpretation: input.value.interpretation } : {}),
+          ...(partial ? { resolution: input.value.resolution } : {}),
+          ...sdkProperties,
+        },
+        evidence: candidate
+          ? staticInferenceEvidence({
+              ...findingEvidenceSource(input),
+              operation: "classify-static-endpoint-candidate",
+              confidence: "low",
+              limitations: [
+                candidateLimitation,
+                ...(partial ? [partialLimitation] : []),
+              ],
+            })
+          : sdkInferred
+            ? staticInferenceEvidence({
+                ...findingEvidenceSource(input),
+                operation: "infer-client-sdk-endpoint",
+                confidence: sdkConfidence,
+                limitations: [
+                  sdkLimitation,
+                  ...(partial ? [partialLimitation] : []),
+                ],
+              })
+            : astObservationEvidence({
+                ...findingEvidenceSource(input),
+                operation: "discover-static-endpoint",
+                ...(partial ? { limitations: [partialLimitation] } : {}),
+              }),
+      },
+    ],
+  });
+  addStaticInferenceEdge(context, {
+    source,
+    target: node,
+    ...findingEdgeSource(input),
+    relation: input.value.kind === "route" ? "exposes" : "calls",
+    properties: {
+      mechanism: input.value.mechanism,
+      ...(candidate ? { interpretation: input.value.interpretation } : {}),
+      ...(partial ? { resolution: input.value.resolution } : {}),
+      ...sdkProperties,
+    },
+    ...(candidate
+      ? {
+          confidence: "low" as const,
+          limitations: [
+            candidateLimitation,
+            ...(partial ? [partialLimitation] : []),
+          ],
+        }
+      : sdkInferred
+        ? {
+            confidence: sdkConfidence,
+            limitations: [
+              sdkLimitation,
+              ...(partial ? [partialLimitation] : []),
+            ],
+          }
+        : partial
+          ? { limitations: [partialLimitation] }
+          : {}),
+  });
+};
+
+const addStorage = (
+  context: JavaScriptArtifactGraphContext,
+  input: FindingInput<StaticStorage>,
+): void => {
+  const candidate = input.value.interpretation === "candidate";
+  const limitation =
+    "The constructor name is only a candidate; an unchanged SQLite module API origin is unproven.";
+  const source = findingSourceNode(context, input);
+  const node = context.accumulator.addNode({
+    kind: "storage",
+    identity: artifactLocalIdentity(
+      input.file.sha256,
+      candidate ? `${input.value.kind}:candidate` : input.value.kind,
+      input.value.name ?? input.value.mechanism,
+    ),
+    observations: [
+      {
+        label: input.value.name ?? input.value.kind,
+        properties: {
+          storage_kind: input.value.kind,
+          name: input.value.name,
+          mechanism: input.value.mechanism,
+          ...(candidate ? { interpretation: "candidate" } : {}),
+        },
+        evidence: candidate
+          ? staticInferenceEvidence({
+              ...findingEvidenceSource(input),
+              operation: "classify-static-storage-candidate",
+              confidence: "low",
+              limitations: [limitation],
+            })
+          : astObservationEvidence({
+              ...findingEvidenceSource(input),
+              operation: "discover-static-storage",
+            }),
+      },
+    ],
+  });
+  addStaticInferenceEdge(context, {
+    source,
+    target: node,
+    ...findingEdgeSource(input),
+    relation: "persists_to",
+    properties: {
+      mechanism: input.value.mechanism,
+      ...(candidate ? { interpretation: "candidate" } : {}),
+    },
+    ...(candidate
+      ? { confidence: "low" as const, limitations: [limitation] }
+      : {}),
+  });
+};
+
+const addDiscoveredRole = (
+  context: JavaScriptArtifactGraphContext,
+  input: FindingInput<StaticRolePath>,
+  changedRoots: ReadonlySet<string> | null,
+): void => {
+  if (input.value.loader_authority === "candidate") {
+    addCandidateRole(context, input);
+    return;
+  }
+  const root = applicationRootPath(context, input.file);
+  const resolved = resolveArtifactPathByContext({
+    declaredPath: input.value.path,
+    sourcePath: input.file.path,
+    context: input.value.resolution_context,
+    files: context.filesByPath,
+    jsonDocuments: context.analysis.jsonDocuments,
+    directoryPaths: context.directoryPaths,
+    unanalyzedFiles: context.unanalyzedFiles,
+    ...(input.value.role === "preload" ||
+    input.value.path_base === "source-directory"
+      ? { runtimePathKind: "exact-file" as const }
+      : input.value.role === "renderer" &&
+          input.value.resolution_context === "filesystem-expression"
+        ? {
+            runtimePathKind: "application-file" as const,
+            applicationRootPath:
+              changedRoots === null || (root !== null && changedRoots.has(root))
+                ? null
+                : root,
+            applicationRootIsProven: context.applicationRootsBySource.has(
+              input.file.path,
+            ),
+          }
+        : input.value.role === "renderer" &&
+            input.value.resolution_context === "module-specifier"
+          ? { runtimePathKind: "url-resource" as const }
+          : {}),
+  });
+  const resolution = withSourceDirectoryAnchor(
+    resolved,
+    input.value.path_base === "source-directory",
+  );
+  const role = createElectronRoleNode(context, {
+    kind:
+      input.value.role === "preload" ? "electron-preload" : "electron-renderer",
+    anchor: input.file,
+    resolution,
+    mechanism: input.value.mechanism,
+    range: input.value.location,
+    coverage: input.coverage,
+  });
+  const source = findingSourceNode(context, input);
+  addStaticInferenceEdge(context, {
+    source,
+    target: role,
+    ...findingEdgeSource(input),
+    relation: "loads",
+    properties: {
+      mechanism: input.value.mechanism,
+      ...(input.value.path_base === undefined
+        ? {}
+        : { path_base: input.value.path_base }),
+    },
+  });
+  linkElectronRoleToAsset(context, {
+    role,
+    anchor: input.file,
+    resolution,
+    range: input.value.location,
+    coverage: input.coverage,
+  });
+};
+
+const addCandidateRole = (
+  context: JavaScriptArtifactGraphContext,
+  input: FindingInput<StaticRolePath>,
+): void => {
+  const limitation =
+    "The Electron loader is unknown, so the renderer role and target ownership remain unproven.";
+  const source = findingSourceNode(context, input);
+  const properties = {
+    candidate_role: input.value.role,
+    loader_authority: "candidate",
+    declared_path: input.value.path,
+    resolution_status: "unavailable",
+    resolved_path: null,
+    mechanism: input.value.mechanism,
+    ...(input.value.path_base === undefined
+      ? {}
+      : { path_base: input.value.path_base }),
+  };
+  const role = context.accumulator.addNode({
+    kind: "unknown",
+    identity: artifactLocalIdentity(
+      input.file.sha256,
+      "candidate-electron-role",
+      JSON.stringify([input.file.path, input.value.path, input.value.location]),
+    ),
+    observations: [
+      {
+        label: input.value.path,
+        properties,
+        evidence: staticInferenceEvidence({
+          ...findingEvidenceSource(input),
+          operation: "retain-candidate-electron-role",
+          confidence: "low",
+          limitations: [limitation],
+        }),
+      },
+    ],
+  });
+  addStaticInferenceEdge(context, {
+    source,
+    target: role,
+    ...findingEdgeSource(input),
+    relation: "loads",
+    properties,
+    confidence: "low",
+    limitations: [limitation],
+  });
+};
+
+const withSourceDirectoryAnchor = (
+  resolution: ArtifactPathResolution,
+  anchored: boolean,
+): ArtifactPathResolution =>
+  anchored
+    ? {
+        ...resolution,
+        limitations: [
+          ...resolution.limitations,
+          "The source-directory anchor is inferred from authored code; bundled or transformed runtime path behavior was not verified.",
+        ],
+      }
+    : resolution;
+
+const addSourceMapEdge = (
+  context: JavaScriptArtifactGraphContext,
+  input: FindingInput<StaticSourceMap>,
+): void => {
+  const declaredUrlSha256 = sha256Hex(input.value.declared_url);
+  const resolution = resolveArtifactPathByContext({
+    declaredPath: input.value.declared_url,
+    sourcePath: input.file.path,
+    context: "url-reference",
+    files: context.filesByPath,
+    jsonDocuments: context.analysis.jsonDocuments,
+    directoryPaths: context.directoryPaths,
+    unanalyzedFiles: context.unanalyzedFiles,
+  });
+  const resolvedPath = resolution.resolved_path;
+  const resolvedFile =
+    resolvedPath === null ? undefined : context.filesByPath.get(resolvedPath);
+  const resolvedNode =
+    resolvedPath === null ? undefined : context.fileNodes.get(resolvedPath);
+  const isAvailable =
+    resolvedFile?.kind === "source-map" && resolvedNode !== undefined;
+  const limitations =
+    isAvailable || resolution.limitations.length > 0
+      ? resolution.limitations
+      : [
+          "The declared reference does not identify an available source-map projection.",
+        ];
+  const target = context.accumulator.addNode({
+    kind: "source-map",
+    identity:
+      isAvailable && resolvedNode !== undefined
+        ? resolvedNode.identity
+        : artifactLocalIdentity(
+            input.file.sha256,
+            "unresolved-source-map",
+            declaredUrlSha256,
+          ),
+    observations: [
+      {
+        label: "source map reference",
+        properties: {
+          declared_url: input.value.declared_url,
+          declared_url_sha256: declaredUrlSha256,
+          resolved_path: resolvedPath,
+          resolution_status: resolution.resolution_status,
+          ...artifactPathResolutionProperties(resolution),
+          available: isAvailable,
+        },
+        evidence: staticInferenceEvidence({
+          ...findingEvidenceSource(input),
+          operation: "discover-source-map",
+          confidence: "medium",
+          limitations,
+        }),
+      },
+    ],
+  });
+  addStaticInferenceEdge(context, {
+    source: input.asset,
+    target,
+    ...findingEdgeSource(input),
+    relation: "maps_to",
+    limitations,
+    properties: {
+      declared_url_sha256: declaredUrlSha256,
+      resolved_path: resolvedPath,
+      resolution_status: resolution.resolution_status,
+      ...artifactPathResolutionProperties(resolution),
+    },
+  });
+};
+
+const resolveReference = (
+  context: JavaScriptArtifactGraphContext,
+  sourcePath: string,
+  reference: StaticReference,
+  coverage: JavaScriptArtifactGraphCoverage,
+): ResolvedReference | null => {
+  const specifier = reference.specifier;
+  if (specifier === null) return null;
+  const isScriptUrl = isScriptUrlReference(reference.kind);
+  const resolutionSourcePath =
+    reference.kind === "require" && reference.resolution_base_path !== undefined
+      ? posix.normalize(
+          posix.join(posix.dirname(sourcePath), reference.resolution_base_path),
+        )
+      : sourcePath;
+  const viteDependency = specifier.startsWith(VITE_OUTPUT_DEPENDENCY_PREFIX)
+    ? specifier.slice(VITE_OUTPUT_DEPENDENCY_PREFIX.length)
+    : undefined;
+  const chunk =
+    isScriptUrl || viteDependency !== undefined
+      ? null
+      : resolveBundlerChunkReference(context, sourcePath, reference);
+  if (chunk !== null) return chunk;
+  const module =
+    isScriptUrl ||
+    reference.module_runtime === undefined ||
+    reference.loader === "commonjs-loader"
+      ? undefined
+      : context.moduleNodes.get(
+          bundlerLookupKey(sourcePath, reference.module_runtime, specifier),
+        );
+  if (module !== undefined) {
+    const file = context.filesByPath.get(sourcePath);
+    return file === undefined
+      ? null
+      : {
+          path: `${sourcePath}#module:${specifier}`,
+          file,
+          node: module,
+          limitations: [],
+        };
+  }
+  const anchored = isScriptUrl && reference.path_base === "source-directory";
+  const resolution =
+    viteDependency !== undefined
+      ? resolveViteOutputDependency(context, sourcePath, viteDependency)
+      : isScriptUrl
+        ? withSourceDirectoryAnchor(
+            resolveArtifactPathByContext({
+              declaredPath: specifier,
+              sourcePath,
+              context: anchored ? "filesystem-expression" : "url-reference",
+              files: context.filesByPath,
+              jsonDocuments: context.analysis.jsonDocuments,
+              directoryPaths: context.directoryPaths,
+              unanalyzedFiles: context.unanalyzedFiles,
+              ...(anchored
+                ? { runtimePathKind: "node-entrypoint" as const }
+                : {}),
+            }),
+            anchored,
+          )
+        : resolveArtifactPathByContext({
+            declaredPath: specifier,
+            sourcePath: resolutionSourcePath,
+            context: "module-specifier",
+            files: context.filesByPath,
+            jsonDocuments: context.analysis.jsonDocuments,
+            directoryPaths: context.directoryPaths,
+            unanalyzedFiles: context.unanalyzedFiles,
+            ...("require" === reference.kind ||
+            "static-import" === reference.kind ||
+            "dynamic-import" === reference.kind
+              ? {
+                  moduleKind: moduleResolutionModeForJavaScriptReference(
+                    resolutionSourcePath,
+                    reference.kind,
+                  ),
+                }
+              : {}),
+          });
+  const path = resolution.resolved_path;
+  const targetPath = path ?? resolution.candidate_path;
+  const targetKind =
+    targetPath === undefined
+      ? undefined
+      : (
+          context.filesByPath.get(targetPath) ??
+          context.unanalyzedFiles?.get(targetPath)
+        )?.kind;
+  const targetIsJson =
+    targetPath !== undefined && isJsonModuleTarget(targetPath, targetKind);
+  const targetImportsUnexamined =
+    !targetIsJson &&
+    (resolution.unexamined_module_imports === true ||
+      resolution.resolution_status === "unavailable" ||
+      (path !== null &&
+        !context.applicationModuleReferencesRetained.has(path)));
+  const file = context.filesByPath.get(path ?? sourcePath);
+  const node =
+    path !== null
+      ? context.fileNodes.get(path)
+      : file === undefined || isScriptUrl
+        ? null
+        : unresolvedReferenceNode(
+            context,
+            file,
+            reference,
+            coverage,
+            resolution,
+          );
+  if (file === undefined || node === undefined) return null;
+  return {
+    path,
+    file: path === null ? null : file,
+    node,
+    limitations: resolution.limitations,
+    ...(targetImportsUnexamined
+      ? { targetImportsUnexamined: true as const }
+      : {}),
+    resolution,
+  };
+};
+
+const resolveViteOutputDependency = (
+  context: JavaScriptArtifactGraphContext,
+  sourcePath: string,
+  dependency: string,
+): ArtifactPathResolution => {
+  const resolutions = ancestorDirectories(sourcePath).map((directory) =>
+    resolveArtifactPathByContext({
+      declaredPath: dependency,
+      sourcePath: posix.join(directory, posix.basename(sourcePath)),
+      context: "url-reference",
+      files: context.filesByPath,
+      jsonDocuments: context.analysis.jsonDocuments,
+      directoryPaths: context.directoryPaths,
+      unanalyzedFiles: context.unanalyzedFiles,
+    }),
+  );
+  const candidates = resolutions.filter(
+    ({ resolution_status: status }) =>
+      status === "resolved" || status === "unavailable",
+  );
+  const [single] = candidates;
+  if (candidates.length === 1 && single !== undefined) return single;
+  const root = resolutions.at(-1);
+  if (root === undefined)
+    throw new TypeError("A source path has at least the root directory");
+  if (candidates.length > 1) {
+    const { candidate_path: _rootCandidate, ...rootFacts } = root;
+    const paths = candidates.map(
+      (candidate) => candidate.resolved_path ?? candidate.candidate_path,
+    );
+    return {
+      ...rootFacts,
+      resolved_path: null,
+      resolution_status: "unavailable",
+      limitations: [
+        ...new Set([
+          ...candidates.flatMap(({ limitations }) => limitations),
+          `Several ancestors of the importing file may hold this Vite build-output path (${paths.join(", ")}); the build output directory is not established.`,
+        ]),
+      ],
+    };
+  }
+  return {
+    ...root,
+    resolved_path: null,
+    resolution_status:
+      root.resolution_status === "resolved"
+        ? "not-found"
+        : root.resolution_status,
+    limitations: [
+      ...root.limitations,
+      "A Vite preload dependency is relative to the build output directory, and no ancestor of the importing file holds it. Select the build output directory, which holds index.html and the assets directory.",
+    ],
+  };
+};
+
+const ancestorDirectories = (sourcePath: string): string[] => {
+  const directories: string[] = [];
+  for (let directory = posix.dirname(sourcePath); ;) {
+    directories.push(directory === "." ? "" : directory);
+    if (directory === "." || directory === "/" || directory === "") break;
+    directory = posix.dirname(directory);
+  }
+  return directories;
+};
+
+const resolveBundlerChunkReference = (
+  context: JavaScriptArtifactGraphContext,
+  sourcePath: string,
+  reference: StaticReference,
+): ResolvedReference | null => {
+  const key = reference.specifier?.startsWith("chunk:")
+    ? reference.specifier.slice("chunk:".length)
+    : null;
+  if (key === null) return null;
+  const file = context.filesByPath.get(sourcePath);
+  if (file === undefined) return null;
+  const registrations = (
+    context.analyzedFilesByPath?.get(sourcePath) ??
+    context.analysis.files.find(
+      ({ file: analyzedFile }) => analyzedFile.path === sourcePath,
+    )
+  )?.javascript?.bundler_registrations.filter(({ runtime, modules }) =>
+    reference.module_runtime === undefined
+      ? reference.module_key === null
+      : runtime === reference.module_runtime &&
+        modules.some(
+          ({ module_key: moduleKey }) => moduleKey === reference.module_key,
+        ),
+  );
+  if (registrations === undefined) return null;
+  const candidates = registrations.flatMap(({ runtime }) => {
+    const node = context.chunkNodes.get(
+      bundlerLookupKey(sourcePath, runtime, key),
+    );
+    return node === undefined ? [] : [node];
+  });
+  const unique = [
+    ...new Map(candidates.map((node) => [node.node_id, node])).values(),
+  ];
+  if (unique.length !== 1) return null;
+  const node = unique[0];
+  return node === undefined
+    ? null
+    : { path: `${sourcePath}#chunk:${key}`, file, node, limitations: [] };
+};
+
+const unresolvedReferenceNode = (
+  context: JavaScriptArtifactGraphContext,
+  file: JavaScriptArtifactFile,
+  reference: StaticReference,
+  coverage: JavaScriptArtifactGraphCoverage,
+  resolution?: ArtifactPathResolution,
+): ApplicationNode =>
+  context.accumulator.addNode({
+    kind: "javascript-module",
+    identity: artifactLocalIdentity(
+      file.sha256,
+      "unresolved-reference",
+      `${reference.kind}:${reference.specifier ?? reference.expression}`,
+    ),
+    observations: [
+      {
+        label: reference.specifier,
+        properties: {
+          reference_kind: reference.kind,
+          specifier: reference.specifier,
+          expression: reference.expression,
+          ...(reference.loader_authority === "candidate"
+            ? { loader_authority: "candidate" }
+            : {}),
+          resolution: "unresolved",
+          ...(resolution === undefined
+            ? {}
+            : { resolution_status: resolution.resolution_status }),
+          ...artifactPathResolutionProperties(resolution),
+        },
+        evidence: staticInferenceEvidence({
+          sha256: file.sha256,
+          path: file.path,
+          range: reference.location,
+          operation: "resolve-static-reference",
+          coverage,
+          confidence: "low",
+          limitations: [
+            "The static reference could not be resolved within the inventoried artifact.",
+            ...(reference.loader_authority === "candidate"
+              ? ["The module loader is unknown."]
+              : []),
+            ...(resolution?.limitations ?? []),
+          ],
+        }),
+      },
+    ],
+  });

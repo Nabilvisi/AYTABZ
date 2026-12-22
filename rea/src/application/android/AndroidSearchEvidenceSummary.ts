@@ -1,0 +1,37 @@
+import type { EvidenceWriter } from "../investigation/InvestigationRecordPort.js";
+import {
+  createEvidence,
+  type Evidence,
+  evidenceSubjectInput,
+} from "../../domain/evidence.js";
+import type { AnalysisError } from "../../domain/analysisErrorBase.js";
+import type { JsonValue } from "../../domain/jsonValue.js";
+import { ok, type Result } from "../../domain/result.js";
+
+export const summarizeRetainedAndroidSearch = (
+  evidence: Evidence,
+  summary: Readonly<Record<string, JsonValue>>,
+  recordEvidence: EvidenceWriter["recordEvidence"] | undefined,
+): Result<Evidence, AnalysisError> => {
+  if (recordEvidence === undefined) return ok(evidence);
+  const recorded = recordEvidence(evidence);
+  if (!recorded.ok) return recorded;
+  return ok(
+    createEvidence(evidenceSubjectInput(evidence.subject), evidence.provider, {
+      operation: evidence.operation,
+      parameters: evidence.parameters,
+      result: evidence.normalized_result,
+      rawResult: { ...summary, complete_evidence_id: evidence.evidence_id },
+      confidence: evidence.confidence,
+      ...(evidence.analysis_profile === null
+        ? {}
+        : { analysisProfile: evidence.analysis_profile }),
+      ...(evidence.relationship_coverage === null
+        ? {}
+        : { relationshipCoverage: evidence.relationship_coverage }),
+      limitations: evidence.limitations,
+      locations: evidence.locations,
+      evidenceLinks: [evidence.evidence_id],
+    }),
+  );
+};

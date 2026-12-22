@@ -1,0 +1,505 @@
+import { execFile } from "node:child_process";
+import {
+  chmod,
+  mkdtemp,
+  mkdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
+import { TOOL_CONTRACTS } from "../dist/contracts/toolContracts.js";
+
+const expectedToolCount = TOOL_CONTRACTS.length;
+
+// Exercise the packed artifact in isolated HOME and prefix directories so the
+// verifier cannot mutate real MCP registrations or rely on checkout-only files.
+const exec = promisify(execFile);
+const root = process.cwd();
+const workspace = await mkdtemp(join(tmpdir(), "rea-package-"));
+const evidenceRoot = join(workspace, "evidence");
+const referenceRoot = join(workspace, "reference-source");
+let tarball;
+
+try {
+  tarball = (
+    await exec("npm", ["pack", "--silent"], { cwd: root })
+  ).stdout.trim();
+  const packedFiles = (
+    await exec("tar", ["-tf", join(root, tarball)])
+  ).stdout.split("\n");
+  if (
+    packedFiles.some(
+      (path) => path.includes("__pycache__") || path.endsWith(".pyc"),
+    )
+  ) {
+    throw new Error("package contained generated Python bytecode");
+  }
+  const prefix = join(workspace, "prefix");
+  const home = join(workspace, "home");
+  const fakeBin = join(workspace, "bin");
+  await mkdir(fakeBin, { recursive: true });
+  await Promise.all([
+    mkdir(evidenceRoot, { recursive: true }),
+    mkdir(join(referenceRoot, "src"), { recursive: true }),
+  ]);
+  await Promise.all([
+    writeFile(
+      join(referenceRoot, "src", "main.ts"),
+      'import "./dependency";\n',
+    ),
+    writeFile(
+      join(referenceRoot, "src", "dependency.ts"),
+      "export const value = 1;\n",
+    ),
+    writeFile(join(referenceRoot, ".env"), "PACKAGE_SECRET_SENTINEL=1\n"),
+  ]);
+  const brew = join(fakeBin, "brew");
+  const swVers = join(fakeBin, "sw_vers");
+  const npx = join(fakeBin, "npx");
+  const npxLog = join(workspace, "npx.log");
+  const hopper = join(workspace, "hopper");
+  await writeFile(
+    brew,
+    '#!/bin/sh\nif [ "$1" = "--prefix" ]; then echo /fake/cask; fi\nexit 0\n',
+  );
+  await writeFile(swVers, "#!/bin/sh\necho 14.5\n");
+  await writeFile(
+    npx,
+    '#!/bin/sh\nprintf "%s\\n" "$*" > "$REA_NPX_LOG"\necho "│ ✓ Cursor: isolated │"\n',
+  );
+  await writeFile(hopper, "#!/bin/sh\nexit 0\n");
+  await Promise.all([
+    chmod(brew, 0o755),
+    chmod(swVers, 0o755),
+    chmod(hopper, 0o755),
+    chmod(npx, 0o755),
+  ]);
+  const claudeDir = join(home, "Library/Application Support/Claude");
+  const cursorDir = join(home, ".cursor");
+  await Promise.all([
+    mkdir(claudeDir, { recursive: true }),
+    mkdir(cursorDir, { recursive: true }),
+  ]);
+  const claudeConfig = join(claudeDir, "claude_desktop_config.json");
+  const cursorConfig = join(cursorDir, "mcp.json");
+  await writeFile(claudeConfig, '{"existing":true}\n');
+  await writeFile(cursorConfig, '{"existing":true}\n');
+  const environment = {
+    ...process.env,
+    HOME: home,
+    XDG_CONFIG_HOME: join(home, ".config"),
+    PATH: `${fakeBin}:${process.env.PATH ?? ""}`,
+    HOPPER_LAUNCHER_PATH: process.execPath,
+    HOPPER_LOADER_ARGS_JSON: JSON.stringify([
+      join(root, "tests/fixtures/fakeLauncher.mjs"),
+    ]),
+    REA_NPX_LOG: npxLog,
+    REA_EVIDENCE_ROOTS_JSON: JSON.stringify([evidenceRoot]),
+    REA_REFERENCE_ROOTS_JSON: JSON.stringify([referenceRoot]),
+    REA_REFERENCE_SECRET_PATTERNS_JSON: JSON.stringify([".env"]),
+  };
+  await exec(
+    "npm",
+    ["install", "--global", "--prefix", prefix, join(root, tarball)],
+    { env: environment },
+  );
+  const cli = join(prefix, "bin", "rea");
+  const help = await run(cli, ["--help"], environment);
+  const llms = await run(cli, ["--llms"], environment);
+  const doctor = json(await run(cli, ["doctor", "--json"], environment));
+  const supportedSetupHost =
+    doctor.checks?.find(({ name }) => name === "host")?.ok === true;
+  const expectedDoctorHealth = supportedSetupHost;
+  if (
+    !help.includes("setup") ||
+    !help.includes("upgrade") ||
+    !help.includes("inventory-artifact") ||
+    !help.includes("extract-artifact") ||
+    !help.includes("import-reference-source") ||
+    !help.includes("compare") ||
+    !llms.includes("decompile") ||
+    !llms.includes("function") ||
+    !llms.includes("search") ||
+    !llms.includes("inspect") ||
+    !llms.includes("xrefs") ||
+    !llms.includes("trace") ||
+    !llms.includes("capabilities") ||
+    !llms.includes("providers") ||
+    !llms.includes("inventory-artifact") ||
+    doctor.healthy !== expectedDoctorHealth ||
+    doctor.checks?.find(({ name }) => name === "hopper")?.ok !== true
+  )
+    throw new Error(
+      `packaged CLI discovery or doctor failed: ${JSON.stringify({ helpSetup: help.includes("setup"), llmsDecompile: llms.includes("decompile"), doctor })}`,
+    );
+  const artifactArchive = join(workspace, "artifact.zip");
+  const artifactWriter = new ZipWriter(new Uint8ArrayWriter());
+  await artifactWriter.add("app/main.js", new TextReader("main();"));
+  await writeFile(artifactArchive, await artifactWriter.close());
+  const artifactInventory = json(
+    await run(
+      cli,
+      ["inventory-artifact", artifactArchive, "--limit", "500", "--json"],
+      environment,
+    ),
+  );
+  if (
+    artifactInventory.operation !== "inventory_artifact" ||
+    artifactInventory.provider?.id !== "rea-artifact-graph" ||
+    artifactInventory.normalized_result?.manifest?.root_format !== "zip"
+  )
+    throw new Error("packaged artifact inventory CLI failed");
+  const overview = json(
+    await run(cli, ["analyze", process.execPath, "--json"], environment),
+  );
+  if (
+    overview.operation !== "binary_overview" ||
+    overview.normalized_result?.procedure_count < 1
+  )
+    throw new Error(
+      `packaged Hopper-backed analyze CLI failed: ${JSON.stringify(overview)}`,
+    );
+  const inspected = json(
+    await run(
+      cli,
+      [
+        "inspect",
+        process.execPath,
+        "--detail",
+        "detailed",
+        "--limit",
+        "1",
+        "--json",
+      ],
+      environment,
+    ),
+  );
+  if (
+    inspected.operation !== "binary_overview" ||
+    inspected.normalized_result?.detail !== "detailed"
+  )
+    throw new Error("packaged inspect CLI failed");
+  const functionResult = json(
+    await run(
+      cli,
+      ["function", process.execPath, "0x1000", "--json"],
+      environment,
+    ),
+  );
+  if (
+    functionResult.operation !== "analyze_function" ||
+    functionResult.provider?.id !== "hopper" ||
+    functionResult.normalized_result?.procedure?.address !== "0x1000"
+  )
+    throw new Error(
+      `packaged function CLI failed: ${JSON.stringify(functionResult)}`,
+    );
+  const xrefs = json(
+    await run(
+      cli,
+      ["xrefs", process.execPath, "0x1000", "--json"],
+      environment,
+    ),
+  );
+  if (
+    xrefs.operation !== "xrefs" ||
+    JSON.stringify(xrefs.normalized_result) !== JSON.stringify(["0x1000"])
+  )
+    throw new Error(`packaged xrefs CLI failed: ${JSON.stringify(xrefs)}`);
+  const trace = json(
+    await run(
+      cli,
+      ["trace", process.execPath, "fixture", "--json"],
+      environment,
+    ),
+  );
+  if (trace.operation !== "trace_feature")
+    throw new Error(`packaged trace CLI failed: ${JSON.stringify(trace)}`);
+  const capabilities = json(
+    await run(cli, ["capabilities", "--json"], environment),
+  );
+  if (!Array.isArray(capabilities.capabilities))
+    throw new Error("packaged capabilities CLI failed");
+  const providers = json(await run(cli, ["providers", "--json"], environment));
+  if (
+    !Array.isArray(providers.providers) ||
+    providers.providers.some(({ id }) => typeof id !== "string")
+  )
+    throw new Error("packaged providers CLI failed");
+  const searchResult = json(
+    await run(
+      cli,
+      ["search", process.execPath, "fixture", "--json"],
+      environment,
+    ),
+  );
+  if (
+    searchResult.operation !== "search_strings" ||
+    searchResult.normalized_result?.items?.length !== 1
+  )
+    throw new Error(
+      `packaged search CLI failed: ${JSON.stringify(searchResult)}`,
+    );
+  const referenceImport = json(
+    await run(
+      cli,
+      ["import-reference-source", referenceRoot, "--json"],
+      environment,
+    ),
+  );
+  if (
+    referenceImport.authority !== "historical-reference" ||
+    referenceImport.root_alias !== "$REFERENCE_ROOT" ||
+    referenceImport.relationships?.[0]?.resolution !== "internal" ||
+    JSON.stringify(referenceImport).includes("PACKAGE_SECRET_SENTINEL")
+  )
+    throw new Error("packaged historical reference import CLI failed");
+  const { createEvidence } = await import(
+    new URL("../dist/domain/evidence.js", import.meta.url)
+  );
+  const { createEvidenceBundle, serializeEvidenceBundle } = await import(
+    new URL("../dist/domain/evidenceBundle.js", import.meta.url)
+  );
+  const sourceBundle = createEvidenceBundle([
+    createEvidence(
+      undefined,
+      { id: "package", name: "Package verifier", version: "1" },
+      { operation: "health", parameters: {}, result: true },
+    ),
+  ]);
+  const sourceBundlePath = join(evidenceRoot, "source.json");
+  const canonicalBundlePath = join(evidenceRoot, "canonical.json");
+  await writeFile(sourceBundlePath, serializeEvidenceBundle(sourceBundle));
+  const importedBundle = json(
+    await run(
+      cli,
+      ["evidence-import", sourceBundlePath, "--json"],
+      environment,
+    ),
+  );
+  const exportedBundle = json(
+    await run(
+      cli,
+      ["evidence-export", sourceBundlePath, canonicalBundlePath, "--json"],
+      environment,
+    ),
+  );
+  const comparedBundle = json(
+    await run(
+      cli,
+      ["compare", sourceBundlePath, canonicalBundlePath, "--json"],
+      environment,
+    ),
+  );
+  if (
+    importedBundle.imported !== 1 ||
+    importedBundle.total !== 1 ||
+    exportedBundle.records !== 1 ||
+    (await readFile(canonicalBundlePath, "utf8")) !==
+      serializeEvidenceBundle(sourceBundle) ||
+    comparedBundle.status !== "unchanged" ||
+    comparedBundle.summary?.records_unchanged !== 1
+  )
+    throw new Error(
+      "packaged CLI evidence bundle comparison round trip failed",
+    );
+  await run(cli, ["mcp", "add"], environment);
+  const mcpRegistration = await readFile(npxLog, "utf8");
+  if (!mcpRegistration.includes("add-mcp npx -y rea-agents mcp --name rea"))
+    throw new Error("Incur mcp add did not register the floating npx command");
+  const skillPath = join(home, ".agents/skills/rea-analysis/SKILL.md");
+  const siblingSkillPath = join(home, ".agents/skills/unrelated/SKILL.md");
+  if (supportedSetupHost) {
+    await mkdir(join(home, ".agents/skills/rea-analysis"), {
+      recursive: true,
+    });
+    await mkdir(join(home, ".agents/skills/unrelated"), { recursive: true });
+    await writeFile(skillPath, "stale managed skill\n");
+    await writeFile(siblingSkillPath, "unrelated skill\n");
+  }
+  const planned = json(await run(cli, ["setup", "--json"], environment));
+  if (supportedSetupHost) {
+    if (
+      planned.status !== "needs_confirmation" ||
+      planned.appliedActions.length !== 0 ||
+      !planned.plannedActions.some(({ kind }) => kind === "configure_client") ||
+      !planned.plannedActions.some(({ kind }) => kind === "install_skill") ||
+      (await readFile(claudeConfig, "utf8")) !== '{"existing":true}\n' ||
+      (await readFile(cursorConfig, "utf8")) !== '{"existing":true}\n' ||
+      (await readFile(skillPath, "utf8")) !== "stale managed skill\n"
+    )
+      throw new Error("packaged setup plan mutated files before approval");
+  }
+  const first = json(await run(cli, ["setup", "--yes", "--json"], environment));
+  const second = json(
+    await run(
+      cli,
+      ["setup", "--yes", "--install-hopper", "--json"],
+      environment,
+    ),
+  );
+  if (supportedSetupHost) {
+    if (
+      first.status !== "ready" ||
+      second.status !== "ready" ||
+      second.appliedActions.length !== 0
+    )
+      throw new Error("packaged setup was not ready and idempotent");
+    for (const configPath of [claudeConfig, cursorConfig]) {
+      const config = json(await readFile(configPath, "utf8"));
+      if (
+        config.existing !== true ||
+        config.mcpServers?.rea?.command !== cli ||
+        JSON.stringify(config.mcpServers?.rea?.args) !== JSON.stringify(["mcp"])
+      )
+        throw new Error("packaged client readback failed");
+      if (
+        !(await readFile(`${configPath}.rea.backup`, "utf8")).includes(
+          "existing",
+        )
+      )
+        throw new Error("packaged client backup failed");
+    }
+    const skill = await readFile(skillPath, "utf8");
+    const canonicalSkill = await readFile(
+      join(root, "skills/rea-analysis/SKILL.md"),
+      "utf8",
+    );
+    if (skill !== canonicalSkill)
+      throw new Error("packaged skill did not match its canonical source");
+    if (
+      (await readFile(`${skillPath}.rea.backup`, "utf8")) !==
+        "stale managed skill\n" ||
+      (await readFile(siblingSkillPath, "utf8")) !== "unrelated skill\n"
+    )
+      throw new Error("packaged stale-skill upgrade was not isolated");
+
+    await writeFile(cursorConfig, "malformed");
+    const failed = json(
+      await run(cli, ["setup", "--yes", "--json"], environment),
+    );
+    if (
+      failed.status !== "needs_human" ||
+      (await readFile(cursorConfig, "utf8")) !== "malformed"
+    )
+      throw new Error("packaged setup failure recovery did not preserve input");
+    await writeFile(cursorConfig, "{}\n");
+    const recovered = json(
+      await run(cli, ["setup", "--yes", "--json"], environment),
+    );
+    if (recovered.status !== "ready")
+      throw new Error("packaged setup did not recover");
+  } else if (
+    first.status !== "needs_human" ||
+    second.status !== "needs_human"
+  ) {
+    throw new Error("packaged setup did not reject an unsupported host");
+  }
+
+  const transport = new StdioClientTransport({
+    command: cli,
+    args: ["mcp"],
+    env: environment,
+    stderr: "pipe",
+  });
+  let mcpStderr = "";
+  transport.stderr?.on("data", (chunk) => {
+    mcpStderr += chunk.toString();
+  });
+  const client = new Client({ name: "package-smoke", version: "1.0.0" });
+  try {
+    await client.connect(transport);
+    const mcpOptions = { timeout: 15_000 };
+    if (
+      (await client.listTools(undefined, mcpOptions)).tools.length !==
+      expectedToolCount
+    )
+      throw new Error("packaged MCP tool inventory diverged from contracts");
+    const result = await client.callTool(
+      { name: "current_document", arguments: {} },
+      mcpOptions,
+    );
+    if (result.isError !== true)
+      throw new Error("packaged target-free MCP omitted no-target error");
+    const opened = await client.callTool(
+      { name: "open_binary", arguments: { path: process.execPath } },
+      mcpOptions,
+    );
+    if (opened.isError === true)
+      throw new Error("packaged MCP could not open a binary");
+    const current = await client.callTool(
+      { name: "current_document", arguments: {} },
+      mcpOptions,
+    );
+    if (
+      current.isError === true ||
+      json(text(current)).normalized_result !== "fixture"
+    )
+      throw new Error("packaged MCP bridge call failed");
+    const batch = await client.callTool(
+      { name: "batch_decompile", arguments: { addresses: ["0x1000"] } },
+      mcpOptions,
+    );
+    const batchResult = json(text(batch)).normalized_result;
+    if (
+      batch.isError === true ||
+      batchResult?.total !== 1 ||
+      batchResult?.succeeded !== 1 ||
+      batchResult?.failed !== 0 ||
+      batchResult?.items?.[0]?.status !== "ok" ||
+      batchResult?.items?.[0]?.pseudocode !== "return 0;"
+    )
+      throw new Error("packaged MCP structured batch result failed");
+    const closed = await client.callTool(
+      { name: "close_binary", arguments: {} },
+      mcpOptions,
+    );
+    if (closed.isError === true)
+      throw new Error("packaged MCP could not close its binary");
+    const mcpBundlePath = join(evidenceRoot, "mcp.json");
+    const mcpExport = await client.callTool(
+      { name: "export_evidence_bundle", arguments: { path: mcpBundlePath } },
+      mcpOptions,
+    );
+    if (mcpExport.isError === true)
+      throw new Error("packaged MCP evidence export failed");
+    const mcpImport = await client.callTool(
+      { name: "import_evidence_bundle", arguments: { path: mcpBundlePath } },
+      mcpOptions,
+    );
+    if (mcpImport.isError === true)
+      throw new Error("packaged MCP evidence import failed");
+  } catch (cause) {
+    throw new Error(`packaged MCP smoke failed: ${mcpStderr}`, { cause });
+  } finally {
+    await client.close();
+    await transport.close();
+  }
+
+  process.stdout.write(
+    `${JSON.stringify({ cli: true, analysisCli: true, artifactCli: true, evidenceCli: true, incurMcpCommand: "npx -y rea-agents mcp", doctor: "platform-appropriate", setup: supportedSetupHost ? "planned-then-idempotent" : "unsupported-host-rejected", setupPlanReadOnly: supportedSetupHost, existingHopperPreserved: supportedSetupHost, clients: supportedSetupHost ? 2 : 0, backupReadback: supportedSetupHost, failureRecovery: supportedSetupHost, skill: supportedSetupHost, mcpTools: expectedToolCount, evidenceMcp: true, targetFree: true, targetLifecycle: true })}\n`,
+  );
+} finally {
+  if (tarball) await rm(join(root, tarball), { force: true });
+  await rm(workspace, { recursive: true, force: true });
+}
+
+async function run(command, args, env) {
+  return (await exec(command, args, { env })).stdout;
+}
+function json(text) {
+  return JSON.parse(text);
+}
+
+function text(result) {
+  const value = result.content?.find((item) => item.type === "text")?.text;
+  if (typeof value !== "string") throw new Error("MCP result omitted text");
+  return value;
+}

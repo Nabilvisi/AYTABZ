@@ -1,0 +1,529 @@
+import { EventEmitter } from "node:events";
+import { PassThrough, Writable } from "node:stream";
+
+import { z } from "zod";
+
+import { RuntimeControlUnavailableError } from "../domain/runtimeControlUnavailableError.js";
+import {
+  requireWindowsNativeAuthority,
+  windowsHandleSchema,
+  type WindowsNativeAuthority,
+} from "./WindowsNativeLoader.js";
+import { errorMessage } from "../kernel/errorMessage.js";
+
+const launchSchema = z.strictObject({
+  pid: z.int().positive().max(0xffff_ffff),
+  handle: windowsHandleSchema,
+  jobAssigned: z.literal(true),
+  killOnOwnerClose: z.literal(true),
+});
+const pollSchema = z.strictObject({
+  stdout: z.instanceof(Buffer),
+  stderr: z.instanceof(Buffer),
+  stdoutEnded: z.boolean(),
+  stderrEnded: z.boolean(),
+  exitCode: z.int().nonnegative().max(0xffff_ffff).nullable(),
+  activeProcesses: z.int().nonnegative(),
+});
+const limitedPollSchema = pollSchema.extend({
+  memoryLimitReached: z.boolean(),
+  peakJobMemoryBytes: z.int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+});
+
+export type WindowsJobCleanupResult =
+  | { readonly cleaned: true; readonly signaled: boolean }
+  | { readonly cleaned: false; readonly reason: string };
+
+export interface WindowsOwnedProcessOptions {
+  readonly protocolStdin?: boolean;
+  readonly memoryLimitBytes?: number;
+  readonly authority?: WindowsNativeAuthority;
+}
+
+export type WindowsNativeControl = "protocol-stdin" | "job-memory-limit";
+
+const NATIVE_CONTROL_NAMES: Readonly<Record<WindowsNativeControl, string>> = {
+  "protocol-stdin": "owned protocol stdin",
+  "job-memory-limit": "Job Object memory limits",
+};
+
+export class WindowsNativeControlUnavailableError extends RuntimeControlUnavailableError {
+  readonly code = "windows-native-control-unavailable";
+
+  constructor(readonly control: WindowsNativeControl) {
+    super(
+      `The bundled Windows native artifact does not support ${NATIVE_CONTROL_NAMES[control]}; use a matching current Windows x64 REA package.`,
+      {
+        remediationAction:
+          "Install the matching current Windows x64 REA package; its native inspection must prove this control. REA does not launch without it, so retrying the unchanged installation will not succeed.",
+      },
+    );
+    this.name = "WindowsNativeControlUnavailableError";
+  }
+}
+
+export const windowsProcessControlFailure = (
+  authority: WindowsNativeAuthority,
+  requested: {
+    readonly protocolStdin: boolean;
+    readonly jobMemoryLimit: boolean;
+  },
+): WindowsNativeControlUnavailableError | undefined => {
+  if (requested.protocolStdin && authority.inspection.protocolStdin !== true)
+    return new WindowsNativeControlUnavailableError("protocol-stdin");
+  if (requested.jobMemoryLimit && authority.inspection.jobMemoryLimit !== true)
+    return new WindowsNativeControlUnavailableError("job-memory-limit");
+  return undefined;
+};
+
+const WINDOWS_EXECUTABLE_SPAWN_CONSTRAINTS = new Set([
+  "Create process atomically inside owned Job Object failed",
+  "Owned Windows process requires an absolute executable path",
+]);
+
+const WINDOWS_SPAWN_CONTROL_REMEDIATION =
+  "Inspect the preserved Windows native process launch control error. Ensure the host permits owned Job Object assignment, token normalization, pipe inheritance, and caller CPU affinity/priority preservation across processor groups, then retry.";
+
+export class WindowsNativeSpawnControlError extends RuntimeControlUnavailableError {
+  readonly code = "windows-native-spawn-control-unavailable";
+  readonly constraint: string | undefined;
+  readonly win32Code: number | undefined;
+
+  constructor(cause: unknown, message?: string) {
+    const constraint =
+      cause instanceof Error &&
+      typeof Reflect.get(cause, "constraint") === "string"
+        ? Reflect.get(cause, "constraint")
+        : undefined;
+    const win32Code =
+      cause instanceof Error &&
+      typeof Reflect.get(cause, "win32Code") === "number"
+        ? Reflect.get(cause, "win32Code")
+        : undefined;
+    super(message ?? errorMessage(cause), {
+      cause,
+      retryable: true,
+      remediationAction: WINDOWS_SPAWN_CONTROL_REMEDIATION,
+    });
+    this.name = "WindowsNativeSpawnControlError";
+    this.constraint = constraint;
+    this.win32Code = win32Code;
+  }
+}
+
+export const isWindowsExecutableLaunchFailure = (cause: unknown): boolean => {
+  if (!(cause instanceof Error)) return false;
+  const constraint = Reflect.get(cause, "constraint");
+  return (
+    typeof constraint === "string" &&
+    constraint.length > 0 &&
+    WINDOWS_EXECUTABLE_SPAWN_CONSTRAINTS.has(constraint)
+  );
+};
+
+export const windowsExecutableLaunchPath = (
+  cause: unknown,
+): string | undefined => {
+  if (!(cause instanceof Error)) return undefined;
+  const constraint = Reflect.get(cause, "constraint");
+  const requestedPath = Reflect.get(cause, "requestedPath");
+  return typeof constraint === "string" &&
+    WINDOWS_EXECUTABLE_SPAWN_CONSTRAINTS.has(constraint) &&
+    typeof requestedPath === "string" &&
+    requestedPath.length > 0
+    ? requestedPath
+    : undefined;
+};
+
+export const windowsNativeSpawnControlError = (
+  cause: unknown,
+): WindowsNativeSpawnControlError | undefined => {
+  if (cause instanceof WindowsNativeSpawnControlError) return cause;
+  if (!(cause instanceof Error)) return undefined;
+  const constraint = Reflect.get(cause, "constraint");
+  if (typeof constraint === "string" && constraint.length > 0) {
+    return WINDOWS_EXECUTABLE_SPAWN_CONSTRAINTS.has(constraint)
+      ? undefined
+      : new WindowsNativeSpawnControlError(cause);
+  }
+  if (Reflect.get(cause, "code") === "ERR_REA_WINDOWS_NATIVE") {
+    return new WindowsNativeSpawnControlError(cause);
+  }
+  return undefined;
+};
+
+export const quoteWindowsProcessArgument = (value: string): string => {
+  if (value.includes("\0"))
+    throw new TypeError("Windows process argument contains NUL");
+  return `"${value.replace(/(\\*)"/gu, '$1$1\\"').replace(/(\\+)$/u, "$1$1")}"`;
+};
+
+const POLL_RETRY_MS = 250;
+
+export class WindowsOwnedProcess extends EventEmitter {
+  readonly stdout = new PassThrough();
+  readonly stderr = new PassThrough();
+  readonly stdin: Writable | null;
+  readonly signalCode: NodeJS.Signals | null = null;
+  exitCode: number | null = null;
+  readonly pid: number;
+  readonly #handle: object;
+  readonly #authority: WindowsNativeAuthority;
+  readonly #settled: Promise<void>;
+  #settle: (() => void) | undefined;
+  #closed = false;
+  #releasePending = false;
+  #failure: string | undefined;
+  #timer: NodeJS.Timeout | undefined;
+  #blockedWake: NodeJS.Timeout | undefined;
+  readonly #blockedOutput = new Set<PassThrough>();
+  #unreferenced = false;
+  #cleanup: Promise<WindowsJobCleanupResult> | undefined;
+  readonly #memoryLimitBytes: number | undefined;
+  #memoryLimitReached = false;
+  #peakJobMemoryBytes: number | undefined;
+  #outputIncomplete = false;
+
+  constructor(
+    command: string,
+    arguments_: readonly string[],
+    cwd: string | undefined,
+    environment: NodeJS.ProcessEnv,
+    verbatim: boolean,
+    options: WindowsOwnedProcessOptions = {},
+  ) {
+    super();
+    const protocolStdin = options.protocolStdin === true;
+    this.#memoryLimitBytes = options.memoryLimitBytes;
+    this.#authority = options.authority ?? requireWindowsNativeAuthority();
+    const failure = windowsProcessControlFailure(this.#authority, {
+      protocolStdin,
+      jobMemoryLimit: this.#memoryLimitBytes !== undefined,
+    });
+    if (failure !== undefined) throw failure;
+    const entries = Object.entries(environment)
+      .filter((entry): entry is [string, string] => entry[1] !== undefined)
+      .map(([key, value]) => `${key}=${value}`);
+    const line = [
+      quoteWindowsProcessArgument(command.replaceAll("/", "\\")),
+      ...arguments_.map((value) =>
+        verbatim ? value : quoteWindowsProcessArgument(value),
+      ),
+    ].join(" ");
+    let controls: unknown[] = protocolStdin ? [true] : [];
+    if (this.#memoryLimitBytes !== undefined)
+      controls = [protocolStdin, this.#memoryLimitBytes];
+    let spawned: unknown;
+    try {
+      spawned = this.#authority.call("process_spawn", [
+        command,
+        line,
+        cwd ?? "",
+        entries,
+        ...controls,
+      ]);
+    } catch (cause: unknown) {
+      if (isWindowsExecutableLaunchFailure(cause)) throw cause;
+      throw new WindowsNativeSpawnControlError(cause);
+    }
+    let launched: z.infer<typeof launchSchema>;
+    try {
+      launched =
+        this.#memoryLimitBytes === undefined
+          ? launchSchema.parse(spawned)
+          : launchSchema
+              .extend({
+                jobMemoryLimitBytes: z.literal(this.#memoryLimitBytes),
+              })
+              .parse(spawned);
+    } catch (cause: unknown) {
+      throw new WindowsNativeSpawnControlError(
+        cause,
+        "Windows native process launch did not confirm required Job Object controls.",
+      );
+    }
+    this.pid = launched.pid;
+    this.#handle = launched.handle;
+    this.stdin = protocolStdin
+      ? new Writable({
+          write: (chunk: unknown, _encoding, callback) => {
+            void this.#writeInput(chunk).then(
+              () => callback(),
+              (cause: unknown) =>
+                callback(
+                  cause instanceof Error ? cause : new Error(String(cause)),
+                ),
+            );
+          },
+          final: (callback) => {
+            try {
+              this.#authority.call("process_stdin_close", [this.#handle]);
+              callback();
+            } catch (cause: unknown) {
+              callback(
+                cause instanceof Error ? cause : new Error(String(cause)),
+              );
+            }
+          },
+          destroy: (cause, callback) => {
+            try {
+              if (!this.#closed)
+                this.#authority.call("process_stdin_close", [this.#handle]);
+              callback(cause);
+            } catch (failure: unknown) {
+              callback(
+                failure instanceof Error ? failure : new Error(String(failure)),
+              );
+            }
+          },
+        })
+      : null;
+    this.#settled = new Promise((resolve) => {
+      this.#settle = resolve;
+    });
+    this.#schedule();
+  }
+
+  get memoryLimitReached(): boolean {
+    return this.#memoryLimitReached;
+  }
+
+  get peakJobMemoryBytes(): number | undefined {
+    return this.#peakJobMemoryBytes;
+  }
+
+  get outputIncomplete(): boolean {
+    return this.#outputIncomplete;
+  }
+
+  async #writeInput(chunk: unknown): Promise<void> {
+    const bytes = z.instanceof(Buffer).parse(chunk);
+    const written = z
+      .int()
+      .nonnegative()
+      .max(Number.MAX_SAFE_INTEGER)
+      .parse(
+        await this.#authority.call("process_stdin_write", [
+          this.#handle,
+          bytes,
+        ]),
+      );
+    if (written !== bytes.length)
+      throw new Error(
+        "Owned Windows input write did not preserve all requested bytes",
+      );
+  }
+
+  kill(signal?: NodeJS.Signals | number): boolean {
+    if (signal === 0)
+      return (
+        !this.#closed &&
+        z
+          .number()
+          .parse(this.#authority.call("process_alive", [this.#handle])) > 0
+      );
+    return this.#closed
+      ? false
+      : z
+          .boolean()
+          .parse(this.#authority.call("process_terminate", [this.#handle]));
+  }
+
+  cleanup(): Promise<WindowsJobCleanupResult> {
+    this.#cleanup ??= this.#stop().then((result) => {
+      if (!result.cleaned) this.#cleanup = undefined;
+      return result;
+    });
+    return this.#cleanup;
+  }
+
+  unref(): void {
+    this.#unreferenced = true;
+    this.#timer?.unref();
+    this.#blockedWake?.unref();
+  }
+
+  ref(): void {
+    this.#unreferenced = false;
+    this.#timer?.ref();
+    this.#blockedWake?.ref();
+  }
+
+  async #stop(): Promise<WindowsJobCleanupResult> {
+    if (this.#closed) return { cleaned: true, signaled: false };
+    if (this.#releasePending) {
+      try {
+        this.#release();
+        return { cleaned: true, signaled: false };
+      } catch (cause: unknown) {
+        return {
+          cleaned: false,
+          reason: errorMessage(cause),
+        };
+      }
+    }
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const signaled = this.kill();
+      this.#discardBlockedOutput();
+      this.#schedule();
+      const settled = await Promise.race([
+        this.#settled.then(() => true),
+        new Promise<boolean>((resolve) => {
+          timer = setTimeout(() => resolve(false), 5_000);
+        }),
+      ]);
+      return settled
+        ? { cleaned: true, signaled }
+        : {
+            cleaned: false,
+            reason:
+              this.#failure ??
+              "Windows Job Object did not settle within the cleanup deadline",
+          };
+    } catch (cause: unknown) {
+      return {
+        cleaned: false,
+        reason: errorMessage(cause),
+      };
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  }
+
+  #schedule(delay = 25): void {
+    if (
+      this.#closed ||
+      this.#timer !== undefined ||
+      this.#blockedOutput.size > 0
+    )
+      return;
+    this.#timer = setTimeout(() => this.#poll(), delay);
+    if (this.#unreferenced) this.#timer.unref();
+  }
+
+  #scheduleBlockedWake(): void {
+    if (
+      this.#closed ||
+      this.#blockedOutput.size === 0 ||
+      this.#blockedWake !== undefined
+    )
+      return;
+    this.#blockedWake = setTimeout(() => {
+      this.#blockedWake = undefined;
+      this.#scheduleBlockedWake();
+    }, 1_000);
+    if (this.#unreferenced) this.#blockedWake.unref();
+  }
+
+  #clearBlockedWake(): void {
+    if (this.#blockedWake !== undefined) clearTimeout(this.#blockedWake);
+    this.#blockedWake = undefined;
+  }
+
+  #unblockOutput(stream: PassThrough): void {
+    if (stream.destroyed) this.#outputIncomplete = true;
+    this.#blockedOutput.delete(stream);
+    if (this.#blockedOutput.size === 0) this.#clearBlockedWake();
+    this.#schedule(0);
+  }
+
+  #discardBlockedOutput(): void {
+    if (this.#blockedOutput.size > 0) this.#outputIncomplete = true;
+    for (const stream of this.#blockedOutput) stream.destroy();
+    this.#blockedOutput.clear();
+    this.#clearBlockedWake();
+  }
+
+  #poll(): void {
+    this.#timer = undefined;
+    if (this.#closed) return;
+    if (this.#releasePending) {
+      try {
+        this.#release();
+      } catch (cause: unknown) {
+        const failure =
+          cause instanceof Error ? cause : new Error(String(cause));
+        this.#failure = failure.message;
+        if (this.listenerCount("error") > 0) this.emit("error", failure);
+      }
+      return;
+    }
+    try {
+      const observed: unknown = this.#authority.call("process_poll", [
+        this.#handle,
+      ]);
+      let state: z.output<typeof pollSchema>;
+      if (this.#memoryLimitBytes === undefined)
+        state = pollSchema.parse(observed);
+      else {
+        const limited = limitedPollSchema.parse(observed);
+        this.#peakJobMemoryBytes = limited.peakJobMemoryBytes;
+        if (!this.#memoryLimitReached && limited.memoryLimitReached) {
+          this.#memoryLimitReached = true;
+          this.emit("memory-limit");
+        }
+        state = limited;
+      }
+      this.#failure = undefined;
+      const idle = state.stdout.length === 0 && state.stderr.length === 0;
+      this.#writeOutput(this.stdout, state.stdout);
+      this.#writeOutput(this.stderr, state.stderr);
+      if (state.exitCode !== null && this.exitCode === null) {
+        this.exitCode = state.exitCode;
+        this.emit("exit", state.exitCode, null);
+      }
+      if (
+        state.exitCode !== null &&
+        state.stdoutEnded &&
+        state.stderrEnded &&
+        state.activeProcesses === 0
+      ) {
+        this.#release();
+      } else this.#schedule(idle ? 25 : 0);
+    } catch (cause: unknown) {
+      const failure = cause instanceof Error ? cause : new Error(String(cause));
+      const repeated = this.#failure !== undefined;
+      this.#failure = failure.message;
+      if (!repeated && this.listenerCount("error") > 0)
+        this.emit("error", failure);
+      this.#schedule(POLL_RETRY_MS);
+    }
+  }
+
+  #writeOutput(stream: PassThrough, bytes: Buffer): void {
+    if (bytes.length === 0 || stream.writableEnded) return;
+    if (stream.destroyed) {
+      this.#outputIncomplete = true;
+      return;
+    }
+    if (stream.write(bytes)) return;
+    this.#blockedOutput.add(stream);
+    const unblock = () => {
+      stream.off("drain", unblock);
+      stream.off("close", unblock);
+      this.#unblockOutput(stream);
+    };
+    stream.once("drain", unblock);
+    stream.once("close", unblock);
+    this.#scheduleBlockedWake();
+  }
+
+  #release(): void {
+    if (this.#closed) return;
+    if (!this.#releasePending) {
+      if (this.#timer !== undefined) clearTimeout(this.#timer);
+      this.#timer = undefined;
+      this.#clearBlockedWake();
+      this.stdin?.destroy();
+      if (!this.stdout.destroyed) this.stdout.end();
+      if (!this.stderr.destroyed) this.stderr.end();
+      this.#releasePending = true;
+    }
+    this.#authority.call("process_close", [this.#handle]);
+    this.#releasePending = false;
+    this.#closed = true;
+    this.#settle?.();
+    this.emit("close", this.exitCode, null);
+  }
+}

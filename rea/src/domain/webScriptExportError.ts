@@ -1,0 +1,27 @@
+import { ArtifactOperationError } from "./artifactOperationError.js";
+import type { AnalysisErrorOptions } from "./analysisErrorBase.js";
+
+export class WebScriptExportError extends ArtifactOperationError {
+  override readonly userMessage: string;
+
+  constructor(
+    reason: ArtifactOperationError["reason"],
+    target: string,
+    diagnostic: string,
+    options: AnalysisErrorOptions & {
+      readonly residualPaths?: readonly string[];
+    } = {},
+  ) {
+    super("export_web_scripts", reason, undefined, undefined, options);
+    this.userMessage = `Script export failed for ${target}: ${diagnostic}`;
+    this.setCleanupResources([
+      ...new Set([
+        ...(options.cleanup?.resources ?? []),
+        ...(options.residualPaths ?? []),
+      ]),
+    ]);
+    this.markCleanupIncomplete(
+      options.cleanup !== undefined || (options.residualPaths?.length ?? 0) > 0,
+    );
+  }
+}

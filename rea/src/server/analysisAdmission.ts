@@ -1,0 +1,53 @@
+import type { AnalysisOperationPort } from "../ports/AnalysisProvider.js";
+import type { BinarySessionPort } from "../application/binary/BinarySessionPort.js";
+import {
+  admitDeclaredTool,
+  type SessionRefusal,
+} from "../application/binary/sessionAdmission.js";
+import type { AnalysisError } from "../domain/analysisErrorBase.js";
+import { cancelledBy, isAborted } from "../domain/analysisErrorCore.js";
+import { err, ok, type Result } from "../domain/result.js";
+import { currentMcpToolRequest } from "./McpToolRequest.js";
+
+export type WithAdmittedAnalysis = <Value>(
+  operationName: string,
+  signal: AbortSignal | undefined,
+  operation: (analysis: AnalysisOperationPort) => Promise<Value>,
+) => Promise<Result<Value, AnalysisError>>;
+
+export type ServerAnalysisSource =
+  | { readonly kind: "session"; readonly session: BinarySessionPort }
+  | { readonly kind: "fixed"; readonly analysis: AnalysisOperationPort };
+
+export type ToolAdmission = (tool: string) => SessionRefusal | undefined;
+
+export const toolAdmission = (
+  source: ServerAnalysisSource,
+  noTargetRecovery?: string,
+): ToolAdmission | undefined =>
+  source.kind === "session"
+    ? (tool) => {
+        const refusal = admitDeclaredTool(tool, source.session.sessionLane());
+        return refusal?.blocking === "no_target" &&
+          noTargetRecovery !== undefined
+          ? { ...refusal, remediation: noTargetRecovery }
+          : refusal;
+      }
+    : undefined;
+
+export const withAdmittedAnalysis = (
+  source: ServerAnalysisSource,
+): WithAdmittedAnalysis =>
+  source.kind === "session"
+    ? (operationName, signal, operation) =>
+        currentMcpToolRequest()?.admit(
+          source.session,
+          operationName,
+          signal,
+          operation,
+        ) ??
+        source.session.withAdmittedAnalysis(operationName, signal, operation)
+    : async (operationName, signal, operation) =>
+        isAborted(signal)
+          ? err(cancelledBy(operationName, signal))
+          : ok(await operation(source.analysis));

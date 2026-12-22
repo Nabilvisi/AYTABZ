@@ -1,0 +1,136 @@
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+import { runSettledConcurrent } from "./lib/verify-package-core.mjs";
+
+export async function verifyPackageInstall({
+  installSpec,
+  prefix,
+  workspace,
+  environment,
+  commands,
+}) {
+  const readInstalledCapability = async (installedPrefix) => {
+    const capabilityUrl = pathToFileURL(
+      join(
+        installedPrefix,
+        "lib/node_modules/rea-agents/dist/process/capture/ProcessCaptureCapability.js",
+      ),
+    ).href;
+    const { stdout } = await commands.exec(
+      process.execPath,
+      [
+        "--input-type=module",
+        "--eval",
+        `const { probeProcessCaptureCapability } = await import(${JSON.stringify(capabilityUrl)}); process.stdout.write(JSON.stringify(await probeProcessCaptureCapability()));`,
+      ],
+      { env: environment },
+    );
+    return JSON.parse(stdout);
+  };
+
+  const cli = join(prefix, "bin", "rea");
+  const packageRunnerCli = join(prefix, "bin", "rea-agents");
+  const verifyInstalledPackage = async () => {
+    await commands.execNpm(
+      [
+        "install",
+        "--global",
+        "--ignore-scripts",
+        "--omit=dev",
+        "--no-audit",
+        "--no-fund",
+        "--install-strategy=nested",
+        "--prefix",
+        prefix,
+        installSpec,
+      ],
+      { env: environment },
+    );
+    if (
+      !(await commands.run(packageRunnerCli, ["--help"], environment)).includes(
+        "setup",
+      )
+    )
+      throw new Error("packaged rea-agents alias did not expose setup");
+    const processCaptureCapability = await readInstalledCapability(prefix);
+    if (processCaptureCapability.available !== true)
+      throw new Error(
+        `packaged PTY backend failed without lifecycle scripts: ${JSON.stringify(processCaptureCapability)}`,
+      );
+  };
+  const verifyWithoutOptionalPty = async () => {
+    const noOptionalPrefix = join(workspace, "prefix-no-optional");
+    await commands.execNpm(
+      [
+        "install",
+        "--global",
+        "--ignore-scripts",
+        "--prefer-offline",
+        "--omit=optional",
+        "--no-audit",
+        "--no-fund",
+        "--prefix",
+        noOptionalPrefix,
+        installSpec,
+      ],
+      { env: environment },
+    );
+    const noOptionalCli = join(noOptionalPrefix, "bin", "rea");
+    await rm(
+      join(
+        noOptionalPrefix,
+        "lib/node_modules/rea-agents/node_modules/@lydell",
+        `node-pty-${process.platform}-${process.arch}`,
+      ),
+      { recursive: true, force: true },
+    );
+    const noOptionalCapability =
+      await readInstalledCapability(noOptionalPrefix);
+    if (
+      !(await commands.run(noOptionalCli, ["--help"], environment)).includes(
+        "setup",
+      ) ||
+      noOptionalCapability.available !== false
+    )
+      throw new Error(
+        `packaged CLI did not degrade without the optional PTY binary: ${JSON.stringify(noOptionalCapability)}`,
+      );
+  };
+  const repack = () =>
+    verifyInstalledPackageCanRepack(commands, prefix, environment);
+  if (process.platform === "linux") {
+    await runSettledConcurrent(
+      [
+        async () => {
+          await verifyInstalledPackage();
+          await repack();
+        },
+        verifyWithoutOptionalPty,
+      ],
+      2,
+      (verify) => verify(),
+    );
+  } else {
+    await verifyInstalledPackage();
+    await verifyWithoutOptionalPty();
+    await repack();
+  }
+  return { cli, packageRunnerCli };
+}
+
+const verifyInstalledPackageCanRepack = async (
+  commands,
+  prefix,
+  environment,
+) => {
+  const installedPackageRoot = join(prefix, "lib/node_modules/rea-agents");
+  const repackedTarball = (
+    await commands.execNpm(["pack", "--silent"], {
+      cwd: installedPackageRoot,
+      env: environment,
+    })
+  ).stdout.trim();
+  await rm(join(installedPackageRoot, repackedTarball), { force: true });
+};

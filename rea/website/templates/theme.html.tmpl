@@ -1,0 +1,17 @@
+<meta name="theme-color" content="#0b0e11" />
+<script>
+  (() => {
+    let theme;
+    try {
+      theme = localStorage.getItem("rea-theme");
+    } catch {}
+
+    if (theme !== "light") theme = "dark";
+    document.documentElement.dataset.theme = theme;
+    const metadata = document.querySelector('meta[name="theme-color" i]');
+    if (metadata !== null) {
+      metadata.content = theme === "dark" ? "#0b0e11" : "#ffffff";
+    }
+  })();
+</script>
+<script defer src="${base}assets/theme.js"></script>
