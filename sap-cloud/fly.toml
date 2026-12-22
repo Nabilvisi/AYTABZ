@@ -10,7 +10,7 @@ primary_region = "sin"
 [env]
   PORT = "8000"
   SAP_LLM_PROVIDER = "gemini"
-  SAP_LLM_MODEL = "gemini-2.5-flash"
+  SAP_LLM_MODEL = "gemini-3.5-flash-lite"
 
 [http_service]
   internal_port = 8000

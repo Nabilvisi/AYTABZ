@@ -45,26 +45,29 @@ def resolve_llm_config() -> LLMConfig | None:
     provider = os.getenv("SAP_LLM_PROVIDER", "").strip().lower()
     api_key = os.getenv("SAP_LLM_API_KEY", "").strip()
 
+    provider_key_env = {
+        "openai": "OPENAI_API_KEY",
+        "gemini": "GEMINI_API_KEY",
+        "anthropic": "ANTHROPIC_API_KEY",
+        "openrouter": "OPENROUTER_API_KEY",
+    }
+
     if not provider:
-        if os.getenv("OPENAI_API_KEY"):
-            provider = "openai"
-            api_key = api_key or os.environ["OPENAI_API_KEY"].strip()
-        elif os.getenv("GEMINI_API_KEY"):
-            provider = "gemini"
-            api_key = api_key or os.environ["GEMINI_API_KEY"].strip()
-        elif os.getenv("ANTHROPIC_API_KEY"):
-            provider = "anthropic"
-            api_key = api_key or os.environ["ANTHROPIC_API_KEY"].strip()
-        elif os.getenv("OPENROUTER_API_KEY"):
-            provider = "openrouter"
-            api_key = api_key or os.environ["OPENROUTER_API_KEY"].strip()
+        for candidate, env_name in provider_key_env.items():
+            candidate_key = os.getenv(env_name, "").strip()
+            if candidate_key:
+                provider = candidate
+                api_key = api_key or candidate_key
+                break
+    elif not api_key and provider in provider_key_env:
+        api_key = os.getenv(provider_key_env[provider], "").strip()
 
     if not provider or not api_key:
         return None
 
     default_models = {
         "openai": "gpt-4o-mini",
-        "gemini": "gemini-2.5-flash",
+        "gemini": "gemini-3.5-flash-lite",
         "anthropic": "claude-3-5-sonnet-latest",
         "openrouter": "openai/gpt-4o-mini",
     }

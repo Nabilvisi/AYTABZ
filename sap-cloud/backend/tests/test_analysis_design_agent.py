@@ -91,3 +91,19 @@ def test_agent_runs_steel_design_and_external_llm_provider(monkeypatch) -> None:
     assert "run_analysis" in result.tools_invoked
     assert "run_steel_design" in result.tools_invoked
     assert len(result.design_checks) == len(model.frames)
+
+
+def test_resolve_llm_config_with_explicit_provider_and_gemini_key(monkeypatch) -> None:
+    from app.agent import resolve_llm_config
+
+    monkeypatch.setenv("SAP_LLM_PROVIDER", "gemini")
+    monkeypatch.delenv("SAP_LLM_API_KEY", raising=False)
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    monkeypatch.setenv("SAP_LLM_MODEL", "gemini-3.5-flash-lite")
+
+    cfg = resolve_llm_config()
+    assert cfg is not None
+    assert cfg.provider == "gemini"
+    assert cfg.api_key == "test-gemini-key"
+    assert cfg.model == "gemini-3.5-flash-lite"
+

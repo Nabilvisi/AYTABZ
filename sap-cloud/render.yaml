@@ -18,4 +18,4 @@ services:
       - key: SAP_LLM_PROVIDER
         value: gemini
       - key: SAP_LLM_MODEL
-        value: gemini-2.5-flash
+        value: gemini-3.5-flash-lite

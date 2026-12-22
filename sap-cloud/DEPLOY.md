@@ -16,7 +16,7 @@ cp sap-cloud/frontend/.env.example sap-cloud/frontend/.env.local
 | --- | --- | --- |
 | `GEMINI_API_KEY` | *(empty)* | Optional Gemini API key. If unset (and no other LLM key is set), `/agent/run` uses deterministic solver-in-the-loop mode. |
 | `SAP_LLM_PROVIDER` | `gemini` | Optional explicit provider (`gemini`, `openai`, `anthropic`, `openrouter`). |
-| `SAP_LLM_MODEL` | `gemini-2.5-flash` | Optional model override. |
+| `SAP_LLM_MODEL` | `gemini-3.5-flash-lite` | Optional model override. |
 | `ALLOWED_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | Comma-separated CORS origins allowed to call the FastAPI API. |
 | `PORT` | `8000` | HTTP server listen port. |
 
@@ -48,7 +48,7 @@ docker compose up --build
    - `ALLOWED_ORIGINS`: your deployed Vercel URL (e.g., `https://your-app.vercel.app`)
    - `GEMINI_API_KEY`: *(optional)* your Gemini API key
    - `SAP_LLM_PROVIDER=gemini`
-   - `SAP_LLM_MODEL=gemini-2.5-flash`
+   - `SAP_LLM_MODEL=gemini-3.5-flash-lite`
 
 ### Option B: Fly.io (`sap-cloud/fly.toml`)
 Run from `sap-cloud/` so `shared/python` is included in the Docker build context:
