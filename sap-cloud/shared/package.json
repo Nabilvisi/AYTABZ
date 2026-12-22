@@ -1,0 +1,9 @@
+{
+  "name": "@sap-cloud/shared",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./structural-model": "./structural-model.ts",
+    "./unit-conversion": "./unit-conversion.ts"
+  }
+}
