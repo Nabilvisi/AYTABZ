@@ -1,0 +1,604 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Iterable
+
+import numpy as np
+from scipy.linalg import eigh
+
+from sap_cloud_shared import (
+    Area,
+    AreaLoad,
+    AreaSection,
+    CircularSection,
+    Frame,
+    FrameLoad,
+    IShapeSection,
+    Joint,
+    RectangularSection,
+    StructuralModel,
+    WShapeSection,
+)
+
+W_SHAPE_CATALOG: dict[str, dict[str, float]] = {
+    "W8X24": {"area": 0.00455, "depth": 0.207, "ix": 3.44e-5, "iy": 7.62e-6, "j": 1.44e-7, "weight": 356.0},
+    "W10X33": {"area": 0.00626, "depth": 0.247, "ix": 7.12e-5, "iy": 1.52e-5, "j": 2.42e-7, "weight": 484.0},
+    "W12X40": {"area": 0.00758, "depth": 0.303, "ix": 1.28e-4, "iy": 1.84e-5, "j": 3.97e-7, "weight": 587.0},
+    "W14X48": {"area": 0.00910, "depth": 0.350, "ix": 2.01e-4, "iy": 2.14e-5, "j": 6.03e-7, "weight": 701.0},
+    "W16X57": {"area": 0.01080, "depth": 0.417, "ix": 3.15e-4, "iy": 1.80e-5, "j": 9.24e-7, "weight": 832.0},
+    "W18X76": {"area": 0.01440, "depth": 0.463, "ix": 5.54e-4, "iy": 6.33e-5, "j": 1.18e-6, "weight": 1110.0},
+    "W24X68": {"area": 0.01297, "depth": 0.603, "ix": 7.62e-4, "iy": 2.93e-5, "j": 7.78e-7, "weight": 993.0},
+}
+
+
+@dataclass(frozen=True)
+class FrameProps:
+    area: float
+    iy: float
+    iz: float
+    j: float
+    elastic_modulus: float
+    shear_modulus: float
+    density: float
+
+
+@dataclass
+class AssembledSystem:
+    joint_ids: list[str]
+    joint_index: dict[str, int]
+    stiffness: np.ndarray
+    mass: np.ndarray
+    force: np.ndarray
+    restrained_dofs: set[int]
+    free_dofs: np.ndarray
+    frame_transforms: dict[str, np.ndarray]
+    frame_local_k: dict[str, np.ndarray]
+    frame_eq_local: dict[str, np.ndarray]
+    frame_lengths: dict[str, float]
+    frame_props: dict[str, FrameProps]
+
+
+def frame_properties(model: StructuralModel, section_id: str) -> FrameProps:
+    section = next((item for item in model.frame_sections if item.id == section_id), None)
+    if section is None:
+        raise ValueError(f"Unknown frame section '{section_id}'")
+    material = next((item for item in model.materials if item.id == section.material_id), None)
+    if material is None:
+        raise ValueError(f"Unknown material '{section.material_id}'")
+
+    if isinstance(section, RectangularSection):
+        b = section.width
+        h = section.height
+        area = b * h
+        iz = b * h**3 / 12.0  # Strong axis (local 2-axis bending in 1-3 plane)
+        iy = h * b**3 / 12.0  # Weak axis (local 3-axis bending in 1-2 plane)
+        a_max, a_min = max(b, h), min(b, h)
+        j = a_max * a_min**3 * (1.0 / 3.0 - 0.21 * (a_min / a_max) * (1.0 - (a_min / a_max) ** 4 / 12.0))
+    elif isinstance(section, CircularSection):
+        d = section.diameter
+        area = float(np.pi * d**2 / 4.0)
+        iz = float(np.pi * d**4 / 64.0)
+        iy = iz
+        j = float(np.pi * d**4 / 32.0)
+    elif isinstance(section, IShapeSection):
+        b = section.width
+        d = section.depth
+        tw = section.web_thickness
+        tf = section.flange_thickness
+        hw = max(1e-6, d - 2.0 * tf)
+        area = 2.0 * b * tf + hw * tw
+        iz = (b * d**3 - (b - tw) * hw**3) / 12.0
+        iy = (2.0 * tf * b**3 + hw * tw**3) / 12.0
+        j = (2.0 * b * tf**3 + hw * tw**3) / 3.0
+    elif isinstance(section, WShapeSection):
+        props = W_SHAPE_CATALOG.get(section.designation.upper(), W_SHAPE_CATALOG["W12X40"])
+        area = props["area"]
+        iz = props["ix"]
+        iy = props["iy"]
+        j = props["j"]
+    else:
+        area, iy, iz, j = 0.01, 1e-5, 1e-5, 1e-6
+
+    return FrameProps(
+        area=area,
+        iy=iy,
+        iz=iz,
+        j=j,
+        elastic_modulus=material.elastic_modulus,
+        shear_modulus=material.shear_modulus,
+        density=material.density,
+    )
+
+
+def frame_rotation_matrix(pos_i: np.ndarray, pos_j: np.ndarray) -> tuple[np.ndarray, float]:
+    dx = pos_j - pos_i
+    length = float(np.linalg.norm(dx))
+    if length <= 0.0:
+        raise ValueError("Zero-length frame element")
+    e1 = dx / length
+    z_axis = np.array([0.0, 0.0, 1.0])
+    cross = np.cross(z_axis, e1)
+    norm_cross = float(np.linalg.norm(cross))
+    if norm_cross > 1e-8:
+        e2 = cross / norm_cross
+    else:
+        e2 = np.array([0.0, 1.0, 0.0])
+    e3 = np.cross(e1, e2)
+    r3 = np.vstack([e1, e2, e3])
+    t12 = np.zeros((12, 12))
+    for block in range(4):
+        s = block * 3
+        t12[s : s + 3, s : s + 3] = r3
+    return t12, length
+
+
+def local_frame_stiffness(length: float, props: FrameProps, releases_i: list[bool], releases_j: list[bool]) -> np.ndarray:
+    L = length
+    L2 = L * L
+    L3 = L2 * L
+    EA_L = props.elastic_modulus * props.area / L
+    GJ_L = props.shear_modulus * props.j / L
+    EI2 = props.elastic_modulus * props.iz  # bending in local 1-3 plane (about local 2)
+    EI3 = props.elastic_modulus * props.iy  # bending in local 1-2 plane (about local 3)
+
+    k = np.zeros((12, 12))
+    # Axial (0, 6)
+    k[0, 0] = k[6, 6] = EA_L
+    k[0, 6] = k[6, 0] = -EA_L
+    # Torsion (3, 9)
+    k[3, 3] = k[9, 9] = GJ_L
+    k[3, 9] = k[9, 3] = -GJ_L
+
+    # Bending in local 1-2 plane (u2: 1, 7; r3: 5, 11)
+    k12 = np.array([
+        [12 * EI3 / L3, 6 * EI3 / L2, -12 * EI3 / L3, 6 * EI3 / L2],
+        [6 * EI3 / L2, 4 * EI3 / L, -6 * EI3 / L2, 2 * EI3 / L],
+        [-12 * EI3 / L3, -6 * EI3 / L2, 12 * EI3 / L3, -6 * EI3 / L2],
+        [6 * EI3 / L2, 2 * EI3 / L, -6 * EI3 / L2, 4 * EI3 / L],
+    ])
+    idx12 = [1, 5, 7, 11]
+    k[np.ix_(idx12, idx12)] = k12
+
+    # Bending in local 1-3 plane (u3: 2, 8; r2: 4, 10)
+    # Positive r2 rotates +e3 toward +e1 (right-hand rule around +e2):
+    # w'(0) = -r2_i, w'(L) = -r2_j -> signs on rotation coupling are inverted vs 1-2 plane
+    k13 = np.array([
+        [12 * EI2 / L3, -6 * EI2 / L2, -12 * EI2 / L3, -6 * EI2 / L2],
+        [-6 * EI2 / L2, 4 * EI2 / L, 6 * EI2 / L2, 2 * EI2 / L],
+        [-12 * EI2 / L3, 6 * EI2 / L2, 12 * EI2 / L3, 6 * EI2 / L2],
+        [-6 * EI2 / L2, 2 * EI2 / L, 6 * EI2 / L2, 4 * EI2 / L],
+    ])
+    idx13 = [2, 4, 8, 10]
+    k[np.ix_(idx13, idx13)] = k13
+
+    # Static condensation for end releases
+    released = [idx for idx, flag in enumerate(releases_i) if flag] + [
+        6 + idx for idx, flag in enumerate(releases_j) if flag
+    ]
+    if released:
+        kept = [idx for idx in range(12) if idx not in released]
+        k_rr = k[np.ix_(released, released)]
+        k_kr = k[np.ix_(kept, released)]
+        k_rk = k[np.ix_(released, kept)]
+        k_kk = k[np.ix_(kept, kept)]
+        try:
+            condensed = k_kk - k_kr @ np.linalg.solve(k_rr, k_rk)
+        except np.linalg.LinAlgError:
+            condensed = k_kk - k_kr @ np.linalg.pinv(k_rr) @ k_rk
+        k_new = np.zeros((12, 12))
+        k_new[np.ix_(kept, kept)] = condensed
+        k = k_new
+
+    return k
+
+
+def local_geometric_stiffness(length: float, axial_force: float) -> np.ndarray:
+    """3D Euler-Bernoulli geometric stiffness matrix for P-Delta / buckling (N > 0 tension, N < 0 compression)."""
+    L = length
+    N = axial_force
+    kg = np.zeros((12, 12))
+    if abs(N) < 1e-12:
+        return kg
+    coeff = N / L
+    # 1-2 plane (u2: 1, 7; r3: 5, 11)
+    g12 = coeff * np.array([
+        [6 / 5, L / 10, -6 / 5, L / 10],
+        [L / 10, 2 * L * L / 15, -L / 10, -L * L / 30],
+        [-6 / 5, -L / 10, 6 / 5, -L / 10],
+        [L / 10, -L * L / 30, -L / 10, 2 * L * L / 15],
+    ])
+    idx12 = [1, 5, 7, 11]
+    kg[np.ix_(idx12, idx12)] = g12
+
+    # 1-3 plane (u3: 2, 8; r2: 4, 10)
+    g13 = coeff * np.array([
+        [6 / 5, -L / 10, -6 / 5, -L / 10],
+        [-L / 10, 2 * L * L / 15, L / 10, -L * L / 30],
+        [-6 / 5, L / 10, 6 / 5, L / 10],
+        [-L / 10, -L * L / 30, L / 10, 2 * L * L / 15],
+    ])
+    idx13 = [2, 4, 8, 10]
+    kg[np.ix_(idx13, idx13)] = g13
+    return kg
+
+
+def frame_equivalent_nodal_loads(length: float, loads: Iterable[tuple[FrameLoad, float]]) -> np.ndarray:
+    """Return consistent 12-DOF local equivalent nodal load vector f_eq (so K*u = F_nodal + f_eq)."""
+    L = length
+    feq = np.zeros(12)
+    for load, factor in loads:
+        if factor == 0.0 or not load.values:
+            continue
+        val = float(load.values[0]) * factor
+        if load.type == "distributed":
+            if load.direction == "V3":
+                # Uniform load w in +e3: nodal shear +wL/2, fixed-end moment M2: -wL^2/12 at i, +wL^2/12 at j
+                feq[2] += val * L / 2.0
+                feq[8] += val * L / 2.0
+                feq[4] -= val * L * L / 12.0
+                feq[10] += val * L * L / 12.0
+            elif load.direction == "V2":
+                feq[1] += val * L / 2.0
+                feq[7] += val * L / 2.0
+                feq[5] += val * L * L / 12.0
+                feq[11] -= val * L * L / 12.0
+            elif load.direction == "P":
+                feq[0] += val * L / 2.0
+                feq[6] += val * L / 2.0
+        elif load.type == "point":
+            a_rel = float(load.relative_positions[0]) if load.relative_positions else 0.5
+            a_rel = min(1.0, max(0.0, a_rel))
+            a = a_rel * L
+            b = L - a
+            if load.direction == "V3":
+                feq[2] += val * b * b * (3 * a + b) / (L**3)
+                feq[8] += val * a * a * (a + 3 * b) / (L**3)
+                feq[4] -= val * a * b * b / (L * L)
+                feq[10] += val * a * a * b / (L * L)
+            elif load.direction == "V2":
+                feq[1] += val * b * b * (3 * a + b) / (L**3)
+                feq[7] += val * a * a * (a + 3 * b) / (L**3)
+                feq[5] += val * a * b * b / (L * L)
+                feq[11] -= val * a * a * b / (L * L)
+            elif load.direction == "P":
+                feq[0] += val * (1.0 - a_rel)
+                feq[6] += val * a_rel
+    return feq
+
+
+def _assemble_triangle_shell(
+    coords: list[np.ndarray],
+    section: AreaSection,
+    elastic_modulus: float,
+    poisson_ratio: float,
+    density: float,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
+    """Assemble 18x18 global stiffness and mass for a 3-node CST membrane + Mindlin plate triangle."""
+    p1, p2, p3 = coords
+    v12 = p2 - p1
+    v13 = p3 - p1
+    normal = np.cross(v12, v13)
+    area2 = float(np.linalg.norm(normal))
+    if area2 <= 1e-12:
+        raise ValueError("Degenerate zero-area shell triangle")
+    e3 = normal / area2
+    e1 = v12 / float(np.linalg.norm(v12))
+    e2 = np.cross(e3, e1)
+    r3 = np.vstack([e1, e2, e3])
+    area = 0.5 * area2
+
+    # Local 2D coordinates
+    pts_2d = np.array([[0.0, 0.0], [float(np.dot(v12, e1)), float(np.dot(v12, e2))], [float(np.dot(v13, e1)), float(np.dot(v13, e2))]])
+    x1, y1 = pts_2d[0]
+    x2, y2 = pts_2d[1]
+    x3, y3 = pts_2d[2]
+
+    # Membrane CST (u1, u2)
+    b_mem = np.array([
+        [y2 - y3, 0, y3 - y1, 0, y1 - y2, 0],
+        [0, x3 - x2, 0, x1 - x3, 0, x2 - x1],
+        [x3 - x2, y2 - y3, x1 - x3, y3 - y1, x2 - x1, y1 - y2],
+    ]) / area2
+    E = elastic_modulus
+    nu = poisson_ratio
+    t = section.thickness
+    d_mem = (E * t / (1.0 - nu**2)) * np.array([
+        [1.0, nu, 0.0],
+        [nu, 1.0, 0.0],
+        [0.0, 0.0, (1.0 - nu) / 2.0],
+    ])
+    k_mem = area * (b_mem.T @ d_mem @ b_mem)
+
+    # Mindlin plate bending (w, rx, ry) with selective reduced shear
+    b_bend = np.array([
+        [0, 0, y2 - y3, 0, 0, y3 - y1, 0, 0, y1 - y2],
+        [0, -(x3 - x2), 0, 0, -(x1 - x3), 0, 0, -(x2 - x1), 0],
+        [0, y2 - y3, -(x3 - x2), 0, y3 - y1, -(x1 - x3), 0, y1 - y2, -(x2 - x1)],
+    ]) / area2
+    d_bend = (E * t**3 / (12.0 * (1.0 - nu**2))) * np.array([
+        [1.0, nu, 0.0],
+        [nu, 1.0, 0.0],
+        [0.0, 0.0, (1.0 - nu) / 2.0],
+    ])
+    # Transverse shear at centroid
+    dN_dx = np.array([y2 - y3, y3 - y1, y1 - y2]) / area2
+    dN_dy = np.array([x3 - x2, x1 - x3, x2 - x1]) / area2
+    b_shear = np.zeros((2, 9))
+    for n in range(3):
+        b_shear[0, 3 * n] = dN_dx[n]
+        b_shear[0, 3 * n + 2] = 1.0 / 3.0
+        b_shear[1, 3 * n] = dN_dy[n]
+        b_shear[1, 3 * n + 1] = -1.0 / 3.0
+    G = E / (2.0 * (1.0 + nu))
+    d_shear = (5.0 / 6.0) * G * t * np.eye(2)
+    k_bend = area * (b_bend.T @ d_bend @ b_bend + b_shear.T @ d_shear @ b_shear)
+
+    # Local 18x18 assembly
+    k_loc = np.zeros((18, 18))
+    mem_idx = [0, 1, 6, 7, 12, 13]
+    bend_idx = [2, 3, 4, 8, 9, 10, 14, 15, 16]
+    if section.type in ("shell", "membrane"):
+        k_loc[np.ix_(mem_idx, mem_idx)] += k_mem
+    if section.type in ("shell", "plate"):
+        k_loc[np.ix_(bend_idx, bend_idx)] += k_bend
+    # Drilling DOF stabilization
+    drill = 1e-4 * E * t * area
+    for n in range(3):
+        k_loc[6 * n + 5, 6 * n + 5] += drill
+
+    t18 = np.zeros((18, 18))
+    for block in range(6):
+        s = block * 3
+        t18[s : s + 3, s : s + 3] = r3
+    k_glob = t18.T @ k_loc @ t18
+
+    nodal_mass = density * area * t / 3.0
+    m_glob = np.zeros((18, 18))
+    for n in range(3):
+        for axis in range(3):
+            m_glob[6 * n + axis, 6 * n + axis] = nodal_mass
+        for rot in range(3, 6):
+            m_glob[6 * n + rot, 6 * n + rot] = nodal_mass * area / 100.0
+    return k_glob, m_glob, r3, area
+
+
+def assemble_system(
+    model: StructuralModel,
+    pattern_factors: dict[str, float] | None = None,
+) -> AssembledSystem:
+    joint_ids = [joint.id for joint in model.joints]
+    joint_index = {joint_id: idx for idx, joint_id in enumerate(joint_ids)}
+    ndof = len(joint_ids) * 6
+    K = np.zeros((ndof, ndof))
+    M = np.zeros((ndof, ndof))
+    F = np.zeros(ndof)
+
+    # Default pattern factors = 1.0 for all patterns if none supplied
+    if pattern_factors is None:
+        active_patterns = {p.id: 1.0 for p in model.load_patterns}
+    else:
+        active_patterns = pattern_factors
+
+    frame_loads_by_frame: dict[str, list[tuple[FrameLoad, float]]] = {}
+    for load in model.frame_loads:
+        factor = active_patterns.get(load.pattern_id, 1.0 if pattern_factors is None else 0.0)
+        if factor != 0.0:
+            frame_loads_by_frame.setdefault(load.frame_id, []).append((load, factor))
+
+    frame_transforms: dict[str, np.ndarray] = {}
+    frame_local_k: dict[str, np.ndarray] = {}
+    frame_eq_local: dict[str, np.ndarray] = {}
+    frame_lengths: dict[str, float] = {}
+    frame_props_map: dict[str, FrameProps] = {}
+
+    for frame in model.frames:
+        i = joint_index[frame.joint_i_id]
+        j = joint_index[frame.joint_j_id]
+        pos_i = np.array(model.joints[i].position, dtype=float)
+        pos_j = np.array(model.joints[j].position, dtype=float)
+        t12, length = frame_rotation_matrix(pos_i, pos_j)
+        props = frame_properties(model, frame.section_id)
+        k_loc = local_frame_stiffness(length, props, frame.releases_i, frame.releases_j)
+        k_glob = t12.T @ k_loc @ t12
+
+        dof_indices = list(range(i * 6, i * 6 + 6)) + list(range(j * 6, j * 6 + 6))
+        K[np.ix_(dof_indices, dof_indices)] += k_glob
+
+        # Consistent lumped mass
+        m_node = props.density * props.area * length / 2.0
+        m_rot = m_node * (length * length) / 1200.0
+        for node_idx in (i, j):
+            for axis in range(3):
+                M[node_idx * 6 + axis, node_idx * 6 + axis] += m_node
+            for rot in range(3, 6):
+                M[node_idx * 6 + rot, node_idx * 6 + rot] += max(m_rot, 1e-9)
+
+        # Equivalent nodal loads from frame loads
+        feq_loc = frame_equivalent_nodal_loads(length, frame_loads_by_frame.get(frame.id, []))
+        if np.any(feq_loc):
+            F[dof_indices] += t12.T @ feq_loc
+
+        # Self weight if any active load pattern has self_weight_multiplier > 0
+        sw_factor = sum(
+            p.self_weight_multiplier * active_patterns.get(p.id, 0.0)
+            for p in model.load_patterns
+        )
+        if sw_factor != 0.0:
+            w_sw = props.density * props.area * 9.80665 * sw_factor
+            F[i * 6 + 2] -= w_sw * length / 2.0
+            F[j * 6 + 2] -= w_sw * length / 2.0
+
+        frame_transforms[frame.id] = t12
+        frame_local_k[frame.id] = k_loc
+        frame_eq_local[frame.id] = feq_loc
+        frame_lengths[frame.id] = length
+        frame_props_map[frame.id] = props
+
+    # Area / Shell elements (triangulate quads into 2 triangles for robustness)
+    area_sec_by_id = {sec.id: sec for sec in model.area_sections}
+    mat_by_id = {mat.id: mat for mat in model.materials}
+    area_loads_by_area: dict[str, float] = {}
+    for aload in model.area_loads:
+        factor = active_patterns.get(aload.pattern_id, 1.0 if pattern_factors is None else 0.0)
+        if factor != 0.0 and aload.direction == "FZ":
+            area_loads_by_area[aload.area_id] = area_loads_by_area.get(aload.area_id, 0.0) + aload.value * factor
+
+    for area_elem in model.areas:
+        sec = area_sec_by_id[area_elem.section_id]
+        mat = mat_by_id[sec.material_id]
+        j_indices = [joint_index[jid] for jid in area_elem.joint_ids]
+        triangles = [j_indices[:3]] if len(j_indices) == 3 else [j_indices[:3], [j_indices[0], j_indices[2], j_indices[3]]]
+        total_area = 0.0
+        for tri in triangles:
+            coords = [np.array(model.joints[idx].position, dtype=float) for idx in tri]
+            k_tri, m_tri, _, tri_area = _assemble_triangle_shell(
+                coords, sec, mat.elastic_modulus, mat.poisson_ratio, mat.density
+            )
+            total_area += tri_area
+            tri_dofs = [idx * 6 + d for idx in tri for d in range(6)]
+            K[np.ix_(tri_dofs, tri_dofs)] += k_tri
+            M[np.ix_(tri_dofs, tri_dofs)] += m_tri
+
+        fz_pressure = area_loads_by_area.get(area_elem.id, 0.0)
+        if fz_pressure != 0.0:
+            nodal_fz = fz_pressure * total_area / len(j_indices)
+            for idx in j_indices:
+                F[idx * 6 + 2] += nodal_fz
+
+    # Joint springs & explicit nodal masses
+    spring_by_id = {sp.id: sp for sp in model.springs}
+    restraint_by_id = {r.id: r for r in model.restraints}
+    restrained_dofs: set[int] = set()
+    for joint in model.joints:
+        idx = joint_index[joint.id]
+        if joint.spring_id and joint.spring_id in spring_by_id:
+            for d, k_val in enumerate(spring_by_id[joint.spring_id].stiffness):
+                K[idx * 6 + d, idx * 6 + d] += k_val
+        if joint.mass:
+            for d, m_val in enumerate(joint.mass):
+                M[idx * 6 + d, idx * 6 + d] += m_val
+        if joint.restraint_id and joint.restraint_id in restraint_by_id:
+            for d, is_fixed in enumerate(restraint_by_id[joint.restraint_id].fixed):
+                if is_fixed:
+                    restrained_dofs.add(idx * 6 + d)
+
+    free_dofs = np.array(sorted(set(range(ndof)) - restrained_dofs), dtype=int)
+    return AssembledSystem(
+        joint_ids=joint_ids,
+        joint_index=joint_index,
+        stiffness=K,
+        mass=M,
+        force=F,
+        restrained_dofs=restrained_dofs,
+        free_dofs=free_dofs,
+        frame_transforms=frame_transforms,
+        frame_local_k=frame_local_k,
+        frame_eq_local=frame_eq_local,
+        frame_lengths=frame_lengths,
+        frame_props=frame_props_map,
+    )
+
+
+def solve_displacements(system: AssembledSystem, extra_stiffness: np.ndarray | None = None) -> np.ndarray:
+    ndof = system.stiffness.shape[0]
+    u = np.zeros(ndof)
+    free = system.free_dofs
+    if free.size == 0:
+        return u
+    K_mat = system.stiffness if extra_stiffness is None else system.stiffness + extra_stiffness
+    K_ff = K_mat[np.ix_(free, free)].copy()
+    rhs = system.force[free]
+
+    # Stabilize unrestrained zero-stiffness DOFs (e.g., rotational DOFs on pin-jointed trusses)
+    diag = np.diag(K_ff)
+    pos = diag[diag > 1e-12]
+    reg = float(np.min(pos)) * 1e-6 if pos.size else 1.0
+    zero_mask = np.abs(diag) <= 1e-12
+    if np.any(zero_mask):
+        K_ff[np.diag_indices_from(K_ff)] = np.where(zero_mask, reg, diag)
+
+    try:
+        u[free] = np.linalg.solve(K_ff, rhs)
+    except np.linalg.LinAlgError:
+        u[free] = np.linalg.lstsq(K_ff, rhs, rcond=None)[0]
+    return u
+
+
+def compute_member_forces(system: AssembledSystem, model: StructuralModel, u: np.ndarray) -> dict[str, list[float]]:
+    forces: dict[str, list[float]] = {}
+    for frame in model.frames:
+        i = system.joint_index[frame.joint_i_id]
+        j = system.joint_index[frame.joint_j_id]
+        dofs = list(range(i * 6, i * 6 + 6)) + list(range(j * 6, j * 6 + 6))
+        t12 = system.frame_transforms[frame.id]
+        k_loc = system.frame_local_k[frame.id]
+        feq_loc = system.frame_eq_local[frame.id]
+        u_loc = t12 @ u[dofs]
+        f_loc = k_loc @ u_loc - feq_loc
+        # Return [P, V2, V3, T, M2, M3] at node i (internal force sign: tension/positive end force)
+        forces[frame.id] = [
+            float(-f_loc[0]),
+            float(f_loc[1]),
+            float(f_loc[2]),
+            float(-f_loc[3]),
+            float(f_loc[4]),
+            float(f_loc[5]),
+        ]
+    return forces
+
+
+def solve_modal(system: AssembledSystem, max_modes: int = 12) -> tuple[list[float], list[float], list[float], list[list[float]]]:
+    free = system.free_dofs
+    if free.size == 0:
+        return [], [], [], []
+
+    K_ff = system.stiffness[np.ix_(free, free)].copy()
+    M_ff = system.mass[np.ix_(free, free)].copy()
+
+    # Keep only DOFs with positive mass and positive stiffness for clean generalized eigensolve
+    k_diag = np.diag(K_ff)
+    m_diag = np.diag(M_ff)
+    pos_k = k_diag[k_diag > 1e-12]
+    reg_k = float(np.min(pos_k)) * 1e-6 if pos_k.size else 1.0
+    K_ff[np.diag_indices_from(K_ff)] = np.where(k_diag <= 1e-12, reg_k, k_diag)
+    M_ff[np.diag_indices_from(M_ff)] = np.where(m_diag <= 1e-12, 1e-9, m_diag)
+
+    eigvals, eigvecs = eigh(K_ff, M_ff)
+    # Filter physical rigid-body/numerical zero modes
+    valid = [idx for idx, lam in enumerate(eigvals) if lam > 1e-6]
+    valid = valid[:max_modes]
+
+    ndof = system.stiffness.shape[0]
+    frequencies: list[float] = []
+    periods: list[float] = []
+    participation: list[float] = []
+    mode_shapes: list[list[float]] = []
+
+    # Influence vector for X-direction translational mass participation
+    r_x = np.zeros(ndof)
+    for j_idx in range(len(system.joint_ids)):
+        r_x[j_idx * 6] = 1.0
+    r_free = r_x[free]
+    total_mass_x = float(r_free @ M_ff @ r_free)
+
+    for idx in valid:
+        omega = float(np.sqrt(eigvals[idx]))
+        freq = omega / (2.0 * np.pi)
+        frequencies.append(freq)
+        periods.append(1.0 / freq if freq > 0 else 0.0)
+
+        phi = eigvecs[:, idx]
+        gen_mass = float(phi @ M_ff @ phi)
+        if total_mass_x > 1e-12 and gen_mass > 1e-12:
+            gamma = float(phi @ M_ff @ r_free) / gen_mass
+            ratio = 100.0 * (gamma * gamma * gen_mass) / total_mass_x
+        else:
+            ratio = 0.0
+        participation.append(float(min(100.0, max(0.0, ratio))))
+
+        full_shape = np.zeros(ndof)
+        max_amp = float(np.max(np.abs(phi))) or 1.0
+        full_shape[free] = phi / max_amp
+        mode_shapes.append(full_shape.tolist())
+
+    return frequencies, periods, participation, mode_shapes

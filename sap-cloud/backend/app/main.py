@@ -73,10 +73,11 @@ async def export_s2k(payload: dict) -> dict[str, str]:
 async def agent_run(payload: dict) -> dict:
     prompt = payload["prompt"]
     model = payload.get("model")
+    selected_member_id = payload.get("selected_member_id")
     if model is not None:
         from sap_cloud_shared import StructuralModel
         model = StructuralModel.model_validate(model)
-    return run_agent(prompt, model).model_dump()
+    return run_agent(prompt, model, selected_member_id=selected_member_id).model_dump()
 
 
 @app.post("/analysis/modal")

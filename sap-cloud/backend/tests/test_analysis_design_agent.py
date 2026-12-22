@@ -48,7 +48,47 @@ def test_steel_and_concrete_design_checks() -> None:
 
 def test_agent_never_reports_unverified_solver_force() -> None:
     model = prompt_to_structural_model("Create a 6 m frame")
-    result = run_agent("What are the member forces?", model)
-    assert "force" not in result.message.lower() or "solver" in result.message.lower()
+    result = run_agent("What are the member forces?", model, selected_member_id="B1")
+    assert "run_analysis" in result.tools_invoked
     assert "query_member_forces" in result.tools_invoked
+    assert result.analysis_summary is not None
+    assert "B1" in result.analysis_summary["member_forces"]
     assert validate_structural_sanity(model) == []
+
+
+def test_agent_runs_steel_design_and_external_llm_provider(monkeypatch) -> None:
+    class FakeResponse:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict:
+            return {
+                "choices": [{
+                    "message": {
+                        "content": '{"actions": ["run_analysis", "run_steel_design", "optimize_sections"], "explanation": "Checked portal frame under gravity load."}'
+                    }
+                }]
+            }
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args) -> None:
+            return None
+
+        def post(self, *args, **kwargs) -> FakeResponse:
+            return FakeResponse()
+
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setattr("app.agent.httpx.Client", FakeClient)
+
+    model = prompt_to_structural_model("Create a 6 m by 3.5 m steel portal frame")
+    result = run_agent("Analyze and check steel design", model)
+    assert result.provider_used.startswith("openai:")
+    assert "run_analysis" in result.tools_invoked
+    assert "run_steel_design" in result.tools_invoked
+    assert len(result.design_checks) == len(model.frames)

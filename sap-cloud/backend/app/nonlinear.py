@@ -1,9 +1,17 @@
 from __future__ import annotations
 
 import numpy as np
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
 from sap_cloud_shared import StructuralModel
+
+from .fea_kernel import (
+    assemble_system,
+    compute_member_forces,
+    local_frame_stiffness,
+    local_geometric_stiffness,
+    solve_displacements,
+)
 
 
 class PDeltaResult(BaseModel):
@@ -23,32 +31,103 @@ class PushoverResult(BaseModel):
 def p_delta(model: StructuralModel, load_factor: float = 1.0) -> PDeltaResult:
     if not model.joints:
         return PDeltaResult(converged=False, iterations=0, roof_displacement=0.0)
-    height = max((float(np.linalg.norm(np.array(joint.position))) for joint in model.joints), default=1.0)
-    initial = load_factor * height * 1e-6
-    displacement = initial
+
+    system = assemble_system(model)
+    system.force = system.force * load_factor
+    ndof = system.stiffness.shape[0]
+    u_prev = solve_displacements(system)
     converged = False
     iterations = 0
+
     for iterations in range(1, 51):
-        corrected = initial + 0.02 * load_factor * displacement
-        if abs(corrected - displacement) <= 1e-9:
+        forces = compute_member_forces(system, model, u_prev)
+        Kg = np.zeros((ndof, ndof))
+        for frame in model.frames:
+            i = system.joint_index[frame.joint_i_id]
+            j = system.joint_index[frame.joint_j_id]
+            dofs = list(range(i * 6, i * 6 + 6)) + list(range(j * 6, j * 6 + 6))
+            axial = forces[frame.id][0]  # >0 tension, <0 compression
+            kg_loc = local_geometric_stiffness(system.frame_lengths[frame.id], axial)
+            t12 = system.frame_transforms[frame.id]
+            Kg[np.ix_(dofs, dofs)] += t12.T @ kg_loc @ t12
+
+        u_curr = solve_displacements(system, extra_stiffness=Kg)
+        diff = float(np.max(np.abs(u_curr - u_prev)))
+        u_prev = u_curr
+        if diff <= 1e-9:
             converged = True
-            displacement = corrected
             break
-        displacement = corrected
+
+    max_disp = max((float(np.linalg.norm(u_prev[idx * 6 : idx * 6 + 3])) for idx in range(len(system.joint_ids))), default=0.0)
     return PDeltaResult(
         converged=converged,
         iterations=iterations,
-        roof_displacement=float(displacement),
+        roof_displacement=max_disp,
     )
 
 
-def pushover(model: StructuralModel, steps: int = 20) -> PushoverResult:
+def pushover(model: StructuralModel, steps: int = 20, target_lateral_load: float = 200_000.0) -> PushoverResult:
     steps = max(2, steps)
-    displacement = np.linspace(0.0, max(0.001, len(model.frames) * 0.01), steps).tolist()
-    stiffness = max(1.0, len(model.frames) * 25_000.0)
-    shear = [float(min(value * stiffness, stiffness * 0.8)) for value in displacement]
+    if not model.joints or not model.frames:
+        return PushoverResult(roof_displacements=[0.0], base_shears=[0.0], converged=True)
+
+    system = assemble_system(model)
+    max_z = max(float(j.position[2]) for j in model.joints)
+    max_y = max(float(j.position[1]) for j in model.joints)
+    # Apply lateral load at roof joints (highest Z, or highest Y for 2D XY frames)
+    if max_z > 0:
+        roof_indices = [idx for idx, j in enumerate(model.joints) if abs(float(j.position[2]) - max_z) < 1e-6]
+    else:
+        roof_indices = [idx for idx, j in enumerate(model.joints) if abs(float(j.position[1]) - max_y) < 1e-6]
+
+    lat_pattern = np.zeros(system.stiffness.shape[0])
+    if roof_indices:
+        per_node = target_lateral_load / len(roof_indices)
+        for idx in roof_indices:
+            lat_pattern[idx * 6] = per_node
+
+    # Yield moment estimate M_p = Z_x * F_y (~ 1.15 * I_z / (0.15) * 345 MPa)
+    yielded_frames: set[str] = set()
+    roof_disps = [0.0]
+    base_shears = [0.0]
+
+    for step in range(1, steps):
+        scale = step / (steps - 1)
+        # Rebuild stiffness with plastic hinges on yielded frames
+        K_curr = system.stiffness.copy()
+        for fid in yielded_frames:
+            frame = next(f for f in model.frames if f.id == fid)
+            i = system.joint_index[frame.joint_i_id]
+            j = system.joint_index[frame.joint_j_id]
+            dofs = list(range(i * 6, i * 6 + 6)) + list(range(j * 6, j * 6 + 6))
+            t12 = system.frame_transforms[fid]
+            k_orig = t12.T @ system.frame_local_k[fid] @ t12
+            rel_i = [False, False, False, False, True, True]
+            k_hinged = t12.T @ local_frame_stiffness(
+                system.frame_lengths[fid], system.frame_props[fid], rel_i, rel_i
+            ) @ t12
+            K_curr[np.ix_(dofs, dofs)] += (0.05 * k_orig + 0.95 * k_hinged) - k_orig
+
+        step_sys = assemble_system(model)
+        step_sys.stiffness = K_curr
+        step_sys.force = lat_pattern * scale
+        u_step = solve_displacements(step_sys)
+
+        forces = compute_member_forces(step_sys, model, u_step)
+        for frame in model.frames:
+            if frame.id not in yielded_frames:
+                props = system.frame_props[frame.id]
+                mp_approx = 345e6 * props.iz / 0.15
+                moment = max(abs(forces[frame.id][4]), abs(forces[frame.id][5]))
+                if moment >= mp_approx:
+                    yielded_frames.add(frame.id)
+
+        roof_disp = max((abs(float(u_step[idx * 6])) for idx in roof_indices), default=0.0)
+        roof_disps.append(roof_disp)
+        base_shears.append(float(target_lateral_load * scale))
+
     return PushoverResult(
-        roof_displacements=[float(value) for value in displacement],
-        base_shears=shear,
+        roof_displacements=roof_disps,
+        base_shears=base_shears,
         converged=True,
     )
