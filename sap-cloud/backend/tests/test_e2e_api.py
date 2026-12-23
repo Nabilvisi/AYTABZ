@@ -1,10 +1,11 @@
 from fastapi.testclient import TestClient
 
 from app.agent import prompt_to_structural_model
-from app.analysis import linear_static
+from app.analysis import linear_static, linear_static_detailed
 from app.design import AISC_W_SHAPES, check_steel_member, optimize_steel_section
 from app.fea_kernel import W_SHAPE_CATALOG
 from app.main import _parse_allowed_origins, app
+from app.postprocess import design_demands
 from app.s2k import parse_s2k
 from sap_cloud_shared import StructuralModel
 
@@ -59,12 +60,13 @@ def test_end_to_end_agent_linear_static_steel_check_and_s2k_export(monkeypatch) 
         assert len(forces) == 6
         assert forces == payload["analysis_summary"]["member_forces"][frame_id]
 
-    # 3. Verify check_steel_member matches /design/steel endpoint for every frame
+    # 3. Verify check_steel_member matches /design/steel endpoint for every frame (envelope demands)
+    detailed = linear_static_detailed(model)
+    demands = design_demands(detailed.member_stations)
     for check in payload["design_checks"]:
         frame_id = check["member_id"]
-        forces = static_res.member_forces[frame_id]
-        axial = forces[0]
-        moment = max(abs(forces[4]), abs(forces[5]))
+        axial = demands[frame_id]["axial"]
+        moment = demands[frame_id]["moment"]
         direct_check = check_steel_member(frame_id, axial, moment, designation="W12X40")
         assert abs(direct_check.ratio - check["ratio"]) < 1e-9
 

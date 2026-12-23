@@ -173,6 +173,18 @@ class AreaLoad(StrictModel):
     value: float = 0.0
 
 
+class JointLoad(StrictModel):
+    id: str = Field(min_length=1)
+    joint_id: str = Field(min_length=1)
+    pattern_id: str = Field(min_length=1)
+    # Global force/moment components: [FX, FY, FZ, MX, MY, MZ] in canonical SI (N, N·m)
+    values: list[float] = Field(
+        default_factory=lambda: [0.0] * 6,
+        min_length=6,
+        max_length=6,
+    )
+
+
 class StructuralModel(StrictModel):
     version: str = "1.0"
     name: str = Field(min_length=1)
@@ -191,6 +203,7 @@ class StructuralModel(StrictModel):
     combinations: list[LoadCombination] = Field(default_factory=list)
     frame_loads: list[FrameLoad] = Field(default_factory=list)
     area_loads: list[AreaLoad] = Field(default_factory=list)
+    joint_loads: list[JointLoad] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def validate_references_and_unique_ids(self) -> "StructuralModel":
@@ -209,6 +222,7 @@ class StructuralModel(StrictModel):
             "combinations",
             "frame_loads",
             "area_loads",
+            "joint_loads",
         )
         for collection_name in collections:
             items = getattr(self, collection_name)
@@ -297,6 +311,12 @@ class StructuralModel(StrictModel):
         for load in self.area_loads:
             if load.area_id not in area_ids:
                 raise ValueError(f"Unknown area_id '{load.area_id}'")
+            if load.pattern_id not in pattern_ids:
+                raise ValueError(f"Unknown pattern_id '{load.pattern_id}'")
+
+        for load in self.joint_loads:
+            if load.joint_id not in joint_ids:
+                raise ValueError(f"Unknown joint_id '{load.joint_id}'")
             if load.pattern_id not in pattern_ids:
                 raise ValueError(f"Unknown pattern_id '{load.pattern_id}'")
 

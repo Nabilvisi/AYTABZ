@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import numpy as np
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from sap_cloud_shared import StructuralModel
 
@@ -12,6 +12,7 @@ from .fea_kernel import (
     local_geometric_stiffness,
     solve_displacements,
 )
+from .postprocess import member_stations
 
 
 class PDeltaResult(BaseModel):
@@ -19,6 +20,10 @@ class PDeltaResult(BaseModel):
     converged: bool
     iterations: int
     roof_displacement: float
+    displacements: dict[str, list[float]] = Field(default_factory=dict)
+    linear_max_displacement: float = 0.0
+    amplification: float = 1.0
+    member_displacements: dict[str, list[list[float]]] = Field(default_factory=dict)
 
 
 class PushoverResult(BaseModel):
@@ -35,7 +40,12 @@ def p_delta(model: StructuralModel, load_factor: float = 1.0) -> PDeltaResult:
     system = assemble_system(model)
     system.force = system.force * load_factor
     ndof = system.stiffness.shape[0]
-    u_prev = solve_displacements(system)
+    u_lin = solve_displacements(system)
+    linear_max = max(
+        (float(np.linalg.norm(u_lin[idx * 6 : idx * 6 + 3])) for idx in range(len(system.joint_ids))),
+        default=0.0,
+    )
+    u_prev = u_lin
     converged = False
     iterations = 0
 
@@ -59,10 +69,31 @@ def p_delta(model: StructuralModel, load_factor: float = 1.0) -> PDeltaResult:
             break
 
     max_disp = max((float(np.linalg.norm(u_prev[idx * 6 : idx * 6 + 3])) for idx in range(len(system.joint_ids))), default=0.0)
+    displacements = {
+        joint_id: u_prev[idx * 6 : idx * 6 + 6].tolist()
+        for joint_id, idx in system.joint_index.items()
+    }
+    st = member_stations(
+        system,
+        model,
+        u_prev,
+        pattern_factors=None,
+        n_stations=11,
+        include_member_loads=True,
+        include_forces=False,
+        load_scale=load_factor,
+    )
+    member_disps = {fid: entry["disp"] for fid, entry in st.items()}
+    amplification = max_disp / linear_max if linear_max > 1e-15 else 1.0
+
     return PDeltaResult(
         converged=converged,
         iterations=iterations,
         roof_displacement=max_disp,
+        displacements=displacements,
+        linear_max_displacement=linear_max,
+        amplification=amplification,
+        member_displacements=member_disps,
     )
 
 

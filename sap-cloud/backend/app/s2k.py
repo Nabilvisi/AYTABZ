@@ -11,6 +11,7 @@ from sap_cloud_shared import (
     FrameLoad,
     IShapeSection,
     Joint,
+    JointLoad,
     LoadCase,
     LoadCombination,
     LoadPattern,
@@ -34,6 +35,7 @@ CORE_TABLES = {
     "LOAD PATTERN DEFINITIONS",
     "LOAD CASE DEFINITIONS",
     "FRAME LOADS",
+    "JOINT LOADS - FORCE",
     "COMBINATION DEFINITIONS",
     "AREA LOADS",
 }
@@ -296,6 +298,26 @@ def parse_s2k(text: str) -> StructuralModel:
             )
         )
 
+    joint_loads: list[JointLoad] = []
+    for row in tables.get("JOINT LOADS - FORCE", []):
+        if len(row) < 9 or row[0].upper() in ("LOAD", "LOADID", "ID"):
+            continue
+        joint_loads.append(
+            JointLoad(
+                id=row[0],
+                joint_id=row[1],
+                pattern_id=row[2],
+                values=[
+                    convert(_float(row, 3), "force", unit_system, "SI"),
+                    convert(_float(row, 4), "force", unit_system, "SI"),
+                    convert(_float(row, 5), "force", unit_system, "SI"),
+                    convert(_float(row, 6), "moment", unit_system, "SI"),
+                    convert(_float(row, 7), "moment", unit_system, "SI"),
+                    convert(_float(row, 8), "moment", unit_system, "SI"),
+                ],
+            )
+        )
+
     combinations: list[LoadCombination] = []
     for row in tables.get("COMBINATION DEFINITIONS", []):
         if len(row) < 3 or row[0].upper() in ("COMBINATION", "COMBINATIONID", "ID"):
@@ -323,6 +345,7 @@ def parse_s2k(text: str) -> StructuralModel:
         load_cases=load_cases,
         frame_loads=frame_loads,
         area_loads=area_loads,
+        joint_loads=joint_loads,
         combinations=combinations,
     )
     return model
@@ -502,6 +525,24 @@ def serialize_s2k(model: StructuralModel, unit_system: str = "SI") -> str:
                     format(convert(load.values[0], "force_per_length", "SI", unit_system_typed), ".12g") if load.values else "0",
                 )
                 for load in model.frame_loads
+            ],
+        ),
+        _table(
+            "JOINT LOADS - FORCE",
+            "LoadID JointID PatternID F1 F2 F3 M1 M2 M3",
+            [
+                (
+                    load.id,
+                    load.joint_id,
+                    load.pattern_id,
+                    format(convert(load.values[0], "force", "SI", unit_system_typed), ".12g"),
+                    format(convert(load.values[1], "force", "SI", unit_system_typed), ".12g"),
+                    format(convert(load.values[2], "force", "SI", unit_system_typed), ".12g"),
+                    format(convert(load.values[3], "moment", "SI", unit_system_typed), ".12g"),
+                    format(convert(load.values[4], "moment", "SI", unit_system_typed), ".12g"),
+                    format(convert(load.values[5], "moment", "SI", unit_system_typed), ".12g"),
+                )
+                for load in model.joint_loads
             ],
         ),
         _table(

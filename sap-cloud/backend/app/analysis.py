@@ -13,12 +13,26 @@ from .fea_kernel import (
 )
 
 
+from .postprocess import first_static_case, member_stations
+
+
 class LinearStaticResult(BaseModel):
     model_config = ConfigDict(extra="forbid")
     displacements: dict[str, list[float]]
     reactions: dict[str, list[float]]
     member_forces: dict[str, list[float]]
     combinations: dict[str, dict[str, list[float]]] = {}
+
+
+class LinearStaticDetailedResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    load_case_id: str | None = None
+    displacements: dict[str, list[float]]
+    reactions: dict[str, list[float]]
+    member_forces: dict[str, list[float]]
+    member_stations: dict[str, dict]
+    max_displacement_m: float
+    max_displacement_joint: str | None = None
 
 
 class SpectrumResult(BaseModel):
@@ -96,12 +110,118 @@ def linear_static(model: StructuralModel) -> LinearStaticResult:
     )
 
 
+def linear_static_detailed(model: StructuralModel, n_stations: int = 11) -> LinearStaticDetailedResult:
+    case_id, pattern_factors = first_static_case(model)
+    system = assemble_system(model, pattern_factors)
+    u = solve_displacements(system)
+    reactions_vec = system.stiffness @ u - system.force
+    displacements = {
+        joint_id: u[idx * 6 : idx * 6 + 6].tolist()
+        for joint_id, idx in system.joint_index.items()
+    }
+    reactions = {
+        joint_id: reactions_vec[idx * 6 : idx * 6 + 6].tolist()
+        for joint_id, idx in system.joint_index.items()
+    }
+    forces = compute_member_forces(system, model, u)
+    stations = member_stations(
+        system,
+        model,
+        u,
+        pattern_factors,
+        n_stations=n_stations,
+        include_member_loads=True,
+        include_forces=True,
+    )
+    max_joint: str | None = None
+    max_disp = 0.0
+    for jid, dvec in displacements.items():
+        mag = float(np.linalg.norm(dvec[:3]))
+        if max_joint is None or mag > max_disp:
+            max_disp = mag
+            max_joint = jid
+
+    return LinearStaticDetailedResult(
+        load_case_id=case_id,
+        displacements=displacements,
+        reactions=reactions,
+        member_forces=forces,
+        member_stations=stations,
+        max_displacement_m=max_disp,
+        max_displacement_joint=max_joint,
+    )
+
+
 def modal_analysis(model: StructuralModel) -> tuple[list[float], list[float], list[float]]:
     system = assemble_system(model)
     frequencies, periods, participation, _ = solve_modal(system)
     if not frequencies:
         return [1.0], [1.0], [100.0]
     return frequencies, periods, participation
+
+
+def modal_analysis_detailed(model: StructuralModel, max_modes: int = 6) -> dict:
+    if not model.joints or (not model.frames and not model.areas):
+        return {
+            "frequencies": [],
+            "periods": [],
+            "participation_ratios": [],
+            "mode_shapes": [],
+            "member_mode_shapes": [],
+        }
+    system = assemble_system(model)
+    frequencies, periods, participation, shapes = solve_modal(system, max_modes=max_modes)
+    if not frequencies:
+        return {
+            "frequencies": [],
+            "periods": [],
+            "participation_ratios": [],
+            "mode_shapes": [],
+            "member_mode_shapes": [],
+        }
+
+    mode_shapes_by_joint: list[dict[str, list[float]]] = []
+    member_mode_shapes: list[dict[str, list[list[float]]]] = []
+    for raw_shape in shapes:
+        u_vec = np.array(raw_shape, dtype=float)
+        mode_shapes_by_joint.append({
+            joint_id: u_vec[idx * 6 : idx * 6 + 6].tolist()
+            for joint_id, idx in system.joint_index.items()
+        })
+        st = member_stations(
+            system,
+            model,
+            u_vec,
+            pattern_factors=None,
+            n_stations=11,
+            include_member_loads=False,
+            include_forces=False,
+        )
+        member_mode_shapes.append({fid: entry["disp"] for fid, entry in st.items()})
+
+    return {
+        "frequencies": frequencies,
+        "periods": periods,
+        "participation_ratios": participation,
+        "mode_shapes": mode_shapes_by_joint,
+        "member_mode_shapes": member_mode_shapes,
+    }
+
+
+def design_spectrum_sa(period: float, sds: float, sd1: float, tl: float = 8.0) -> float:
+    """ASCE 7-16 §11.4.6 / SNI 1726:2019 design spectral acceleration Sa (in g)."""
+    if sds <= 0.0:
+        return 0.0
+    t = max(0.0, float(period))
+    ts = sd1 / sds if sd1 > 0.0 else 0.0
+    t0 = 0.2 * ts
+    if t < t0 and t0 > 0.0:
+        return float(sds * (0.4 + 0.6 * (t / t0)))
+    if t <= ts:
+        return float(sds)
+    if t <= tl:
+        return float(sd1 / t) if t > 0.0 else float(sds)
+    return float(sd1 * tl / (t * t)) if t > 0.0 else float(sds)
 
 
 def response_spectrum(model: StructuralModel, response_spectrum_vals: list[float]) -> SpectrumResult:

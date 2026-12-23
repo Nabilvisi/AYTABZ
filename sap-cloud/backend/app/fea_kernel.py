@@ -39,6 +39,7 @@ W_SHAPE_CATALOG: dict[str, dict[str, float]] = {
     "W14X30": {"area": 0.00571, "depth": 0.351, "ix": 1.21e-4, "iy": 8.16e-6, "j": 1.58e-7, "weight": 438.0},
     "W14X48": {"area": 0.00910, "depth": 0.350, "ix": 2.01e-4, "iy": 2.14e-5, "j": 6.03e-7, "weight": 701.0},
     "W14X61": {"area": 0.01155, "depth": 0.353, "ix": 2.66e-4, "iy": 4.45e-5, "j": 9.12e-7, "weight": 890.0},
+    "W14X68": {"area": 0.012903, "depth": 0.356, "ix": 3.0052e-4, "iy": 5.0364e-5, "j": 1.2529e-6, "weight": 992.4},
     "W14X90": {"area": 0.01710, "depth": 0.356, "ix": 4.16e-4, "iy": 1.51e-4, "j": 1.69e-6, "weight": 1313.0},
     "W16X36": {"area": 0.00684, "depth": 0.404, "ix": 1.86e-4, "iy": 1.02e-5, "j": 2.27e-7, "weight": 525.0},
     "W16X57": {"area": 0.01080, "depth": 0.417, "ix": 3.15e-4, "iy": 1.80e-5, "j": 9.24e-7, "weight": 832.0},
@@ -487,6 +488,14 @@ def assemble_system(
             nodal_fz = fz_pressure * total_area / len(j_indices)
             for idx in j_indices:
                 F[idx * 6 + 2] += nodal_fz
+
+    # Direct global nodal forces/moments from joint_loads
+    for jload in model.joint_loads:
+        factor = active_patterns.get(jload.pattern_id, 1.0 if pattern_factors is None else 0.0)
+        if factor != 0.0:
+            idx = joint_index[jload.joint_id]
+            for d in range(6):
+                F[idx * 6 + d] += float(jload.values[d]) * factor
 
     # Joint springs & explicit nodal masses
     spring_by_id = {sp.id: sp for sp in model.springs}

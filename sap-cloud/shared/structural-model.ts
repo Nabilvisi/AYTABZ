@@ -107,6 +107,32 @@ export interface LoadCombination {
   factors: Record<string, number>;
 }
 
+export interface FrameLoad {
+  id: string;
+  frame_id: string;
+  pattern_id: string;
+  type: "point" | "distributed" | "temperature";
+  direction: "P" | "V2" | "V3" | "T" | "M2" | "M3" | "TEMP";
+  relative_positions: number[];
+  values: number[];
+}
+
+export interface AreaLoad {
+  id: string;
+  area_id: string;
+  pattern_id: string;
+  type: "uniform" | "temperature";
+  direction: "FZ" | "TEMP";
+  value: number;
+}
+
+export interface JointLoad {
+  id: string;
+  joint_id: string;
+  pattern_id: string;
+  values: [number, number, number, number, number, number];
+}
+
 export interface StructuralModel {
   version: string;
   name: string;
@@ -123,4 +149,7 @@ export interface StructuralModel {
   load_patterns: LoadPattern[];
   load_cases: LoadCase[];
   combinations: LoadCombination[];
+  frame_loads?: FrameLoad[];
+  area_loads?: AreaLoad[];
+  joint_loads?: JointLoad[];
 }
