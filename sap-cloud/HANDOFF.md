@@ -4,8 +4,8 @@ Update this file at the end of every commit/PR so the next agent can resume imme
 
 ## Current State
 - **Active Milestone:** M6 engineering and studio roadmap follow-up; M2.20 3D corotational work and M6.8–M6.10 are complete.
-- **Last Completed Task:** M6.10 — added per-case combination factor editing, case/combo viewport selection, selected-object HUD, and shell stress contours; M6.8 completed the W-shape catalog and M6.9 completed shell stress recovery.
-- **Next Task to Execute:** M6.11 — redeploy the current backend and frontend to Cloud Run; blocked by `master-ratio-p4flp` Starter Tier IAM (`PERMISSION_DENIED: Deployments using end-user credentials are not allowed for this account`). Upgrade `master-ratio-p4flp` via Cloud Console (`roles/managedprojects.upgrader`), redeploy from Google AI Studio / Antigravity Cloud, or deploy to a standard billed GCP project.
+- **Last Completed Task:** M6.12 — deployed frontend to Vercel (`sap-cloud`, `dpl_9Tiwkq6r7x5bHE4kRstmTPnFNXm4`, `READY`, HTTP `200` at `https://sap-cloud-blond.vercel.app`, linked to `Nabilvisi/AYTABZ` `sap-cloud/frontend`).
+- **Next Task to Execute:** Connect FastAPI backend on Render using `sap-cloud/render.yaml`, set `ALLOWED_ORIGINS=https://sap-cloud-blond.vercel.app`, then update Vercel `NEXT_PUBLIC_API_URL` to the Render URL (Cloud Run backend currently lacks `sap-cloud-blond.vercel.app` in `ALLOWED_ORIGINS` and `master-ratio-p4flp` blocks end-user CLI deploys).
 - **Active Branch:** `main` (commit `dc38796` pushed to `origin/main`; no PR)
 - **Last Verified Test Run:** 2026-12-23 full regression — from `sap-cloud\backend`, `& .venv\Scripts\python.exe -m pytest tests ..\tests\benchmarks -q` passed (`125 passed, 1 warning`); from `sap-cloud\frontend`, `npm.cmd run test` passed (`19 passed` across 4 files), and `npm.cmd run build` passed on Next.js 15.5.31 after clearing the generated `.next` cache to work around OneDrive `EINVAL` reparse-point errors; `git diff --check` passed. Live baseline Cloud Run check: backend `/health` `{"status":"ok"}`, frontend HTTP `200`.
 
@@ -29,6 +29,10 @@ Update this file at the end of every commit/PR so the next agent can resume imme
   - `sap-cloud/backend`: `PYTHONPATH=.:../shared/python .venv/bin/pytest -v ../tests/benchmarks` -> `8 passed in 0.55s`
   - `sap-cloud/frontend`: `npm test` -> `Test Files 4 passed (4), Tests 14 passed (14)`
   - `sap-cloud/frontend`: `npm run build` -> Next.js 15.5.31 production build succeeded (`/` 17.6 kB, First Load JS 120 kB, static prerendered)
+- **Live deployment (Vercel frontend — Hobby plan, team `team_mlHETQ8vdzXUaaoMbGHSblOU`):**
+  - Project: `sap-cloud` (`prj_CJu0fll8Lw6D0GZ7P93HKhtXy9up`), linked to `Nabilvisi/AYTABZ` (`main`, root `sap-cloud/frontend`).
+  - Deployment: `dpl_9Tiwkq6r7x5bHE4kRstmTPnFNXm4` (`READY`, commit `25c7745`) — `https://sap-cloud-blond.vercel.app` (verified HTTP `200`), also aliased to `https://sap-cloud-nabil-ea18.vercel.app`.
+  - Env var: `NEXT_PUBLIC_API_URL=https://sap-cloud-backend-489633002753.asia-east1.run.app` (switch to Render backend URL once deployed so CORS includes `https://sap-cloud-blond.vercel.app`).
 - **Live deployment (Google Cloud Run Starter Tier, project `master-ratio-p4flp`, region `asia-east1`):**
   - Backend: `sap-cloud-backend-00006-5zz` (`Ready: True`, 100% traffic) — `https://sap-cloud-backend-489633002753.asia-east1.run.app` (deployed with `python313`, `--no-build`, `Procfile`: `web: python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080`, preserving `vendor/numpy/_core/tests/` for `scipy`).
   - Frontend: `sap-cloud-frontend-00003-887` (`Ready: True`, 100% traffic) — `https://sap-cloud-frontend-489633002753.asia-east1.run.app` (deployed with `nodejs22`, `--no-build`, standalone Next.js build with `NEXT_PUBLIC_API_URL` baked in).
