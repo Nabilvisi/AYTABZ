@@ -12,10 +12,14 @@ from pydantic import BaseModel, ConfigDict, Field
 from sap_cloud_shared import StructuralModel
 
 from .fea_kernel import (
+    SOLVER_VERSION,
     assemble_system,
+    compute_equilibrium_residual,
     compute_member_forces,
+    compute_model_hash,
     solve_displacements,
     solve_modal,
+    utc_timestamp_now,
 )
 
 
@@ -51,6 +55,11 @@ class JobResult(BaseModel):
     modal: dict[str, list[float] | list[list[float]]] = Field(default_factory=dict)
     base_shear: list[float] = Field(default_factory=list)
     roof_displacement: list[float] = Field(default_factory=list)
+    model_hash: str = ""
+    solver_version: str = SOLVER_VERSION
+    units: str = "SI"
+    equilibrium_residual: float = 0.0
+    timestamp_utc: str = ""
     error: str | None = None
 
 
@@ -90,6 +99,7 @@ class DirectStiffnessBackend(SolverBackend):
         await progress(50, "Solving 6-DOF global equilibrium system")
         u = solve_displacements(system)
         reactions = system.stiffness @ u - system.force
+        residual = compute_equilibrium_residual(system, u)
 
         displacements_by_joint = {
             joint_id: u[index * 6 : index * 6 + 6].tolist()
@@ -110,6 +120,11 @@ class DirectStiffnessBackend(SolverBackend):
             displacements=displacements_by_joint,
             reactions=reactions_by_joint,
             member_forces=member_forces,
+            model_hash=compute_model_hash(model),
+            solver_version=SOLVER_VERSION,
+            units="SI",
+            equilibrium_residual=residual,
+            timestamp_utc=utc_timestamp_now(),
         )
 
 

@@ -379,6 +379,63 @@ def test_followup_member_force_query(deterministic_env) -> None:
     assert "kN" in res.message
 
 
+def test_aisc_buckling_ltb_shear_and_interaction_breakdowns() -> None:
+    compression = check_steel_member(
+        "C1", 500_000.0, 20_000.0, "W12X40", 345.0,
+        length_m=3.0, k_factor=1.0, lb_m=3.0, cb=1.0,
+    )
+    assert compression.axial_ratio > 0
+    assert compression.phi_pn > 0
+    assert compression.governing_equation in ("H1-1a", "H1-1b")
+
+    h1a = check_steel_member("C2", 2_000_000.0, 10_000.0, "W12X40", 345.0)
+    h1b = check_steel_member("C3", 100_000.0, 10_000.0, "W12X40", 345.0)
+    assert h1a.axial_ratio >= 0.2
+    assert h1b.axial_ratio < 0.2
+
+    shear = check_steel_member("B1", 0.0, 0.0, "W12X40", 345.0, shear_demand=1.0e9)
+    assert shear.shear_ratio > 1.0
+    assert shear.status == "FAIL"
+
+
+def test_concrete_column_endpoint(deterministic_env) -> None:
+    client = TestClient(app)
+    resp = client.post("/design/concrete-column", json={
+        "member_id": "C1",
+        "width": 0.40,
+        "depth": 0.50,
+        "axial_demand": 1.0e6,
+        "moment_demand": 200_000.0,
+        "fy_mpa": 420.0,
+        "fc_mpa": 28.0,
+        "reinforcement_ratio": 0.02,
+    })
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["status"] in ("PASS", "FAIL")
+    assert len(data["phi_curve"]) >= 4
+    assert all(point["phi"] >= 0.65 for point in data["phi_curve"])
+
+
+def test_load_combinations_and_cqc() -> None:
+    model = prompt_to_structural_model("Create a 6 m by 3.5 m steel portal frame")
+    model_data = model.model_dump()
+    model_data["combinations"] = [{"id": "ULS", "name": "ULS", "factors": {"LC1": 1.2}}]
+    model = StructuralModel.model_validate(model_data)
+    det = linear_static_detailed(model)
+    assert det.case_results
+    assert det.governing_envelope
+    assert det.combinations
+    combo = next(iter(det.combinations.values()))
+    for station in combo["member_stations"].values():
+        assert len(station["xi"]) == len(station["x"]) == len(station["disp"])
+        assert len(station["M2"]) == len(station["M3"]) == len(station["x"])
+    srss = response_spectrum(model, [0.4, 0.3, 0.2], "SRSS", 0.05)
+    cqc = response_spectrum(model, [0.4, 0.3, 0.2], "CQC", 0.05)
+    assert srss.base_shear >= 0
+    assert cqc.combination_method == "CQC"
+
+
 def test_llm_modify_model_ignores_bogus_model_spec(monkeypatch, deterministic_env) -> None:
     class FakeResponse:
         def raise_for_status(self) -> None:

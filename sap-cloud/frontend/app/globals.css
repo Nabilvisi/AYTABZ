@@ -239,6 +239,27 @@ body {
   color: var(--text-secondary);
 }
 
+.selected-member-hud {
+  position: absolute;
+  inset: 64px 12px auto auto;
+  z-index: 2;
+  display: flex;
+  max-width: min(280px, 42%);
+  flex-direction: column;
+  gap: 4px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  background: rgba(16, 25, 43, 0.88);
+  color: var(--text-secondary);
+  font-size: 0.7rem;
+  backdrop-filter: blur(8px);
+}
+
+.selected-member-hud strong {
+  color: var(--text-primary);
+}
+
 .legend-item {
   display: inline-flex;
   align-items: center;

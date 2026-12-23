@@ -9,6 +9,16 @@ import type {
 } from "../../lib/api";
 import { memberLocalAxes } from "../../lib/geometry";
 import {
+  addCombination,
+  addArea,
+  addFrame,
+  addJoint,
+  createLrfdCombinationPresets,
+  deleteCombination,
+  updateCombinationFactor,
+  deleteArea,
+  deleteFrame,
+  deleteJoint,
   updateAreaLoadValue,
   updateFrameLoadDirection,
   updateFrameLoadPosition,
@@ -31,7 +41,7 @@ import {
 } from "../../lib/units";
 import type { QuantityKind } from "../../lib/unit-conversion";
 
-type TableSubTab = "joints" | "frames" | "sections" | "loads" | "design";
+type TableSubTab = "joints" | "frames" | "areas" | "sections" | "loads" | "combinations" | "design";
 
 interface NumericCellProps {
   ariaLabel: string;
@@ -77,6 +87,48 @@ function NumericCell({ ariaLabel, siValue, kind, unitSystem, onCommit }: Numeric
   );
 }
 
+function FactorCell({
+  ariaLabel,
+  value,
+  onCommit,
+}: {
+  ariaLabel: string;
+  value: number;
+  onCommit: (factor: number) => void;
+}) {
+  const formatted = String(value);
+  const [draft, setDraft] = useState(formatted);
+
+  useEffect(() => {
+    setDraft(formatted);
+  }, [formatted]);
+
+  function commit() {
+    const trimmed = draft.trim();
+    const next = trimmed === "" ? 0 : Number(trimmed);
+    if (!Number.isFinite(next)) {
+      setDraft(formatted);
+      return;
+    }
+    if (next !== value) onCommit(next);
+  }
+
+  return (
+    <input
+      type="number"
+      step="0.01"
+      aria-label={ariaLabel}
+      className="cell-input"
+      value={draft}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={commit}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") event.currentTarget.blur();
+      }}
+    />
+  );
+}
+
 interface DatabaseTablesProps {
   model: StructuralModelPayload;
   unitSystem: DisplayUnitSystem;
@@ -112,8 +164,10 @@ export default function DatabaseTables({
         {([
           ["joints", `Joints (${model.joints.length})`],
           ["frames", `Frames (${model.frames.length})`],
+          ["areas", `Areas (${(model.areas ?? []).length})`],
           ["sections", `Sections (${model.frame_sections.length})`],
           ["loads", `Loads (${frameLoads.length + jointLoads.length + areaLoads.length})`],
+          ["combinations", `Combinations (${(model.combinations ?? []).length})`],
           ["design", "Design Results"],
         ] as [TableSubTab, string][]).map(([id, label]) => (
           <button
@@ -131,6 +185,7 @@ export default function DatabaseTables({
 
       {tab === "joints" && (
         <div className="compact-table-wrap">
+          <button type="button" className="btn" onClick={() => onModelEdit(addJoint(model))}>+ Add Joint</button>
           <table className="data-table">
             <thead>
               <tr>
@@ -139,6 +194,7 @@ export default function DatabaseTables({
                 <th>Y ({u.length})</th>
                 <th>Z ({u.length})</th>
                 <th>Restraint</th>
+                <th>Action</th>
               </tr>
             </thead>
             <tbody>
@@ -154,6 +210,7 @@ export default function DatabaseTables({
                       onCommit={(v) => onModelEdit(updateJointCoord(model, j.id, 0, v))}
                     />
                   </td>
+                  <td><button type="button" className="btn" onClick={() => onModelEdit(deleteJoint(model, j.id))}>Delete</button></td>
                   <td>
                     <NumericCell
                       ariaLabel={`Joint ${j.id} Y`}
@@ -196,6 +253,7 @@ export default function DatabaseTables({
 
       {tab === "frames" && (
         <div className="compact-table-wrap">
+          <button type="button" className="btn" onClick={() => onModelEdit(addFrame(model))}>+ Add Frame</button>
           <table className="data-table" id="member-table">
             <thead>
               <tr>
@@ -206,6 +264,7 @@ export default function DatabaseTables({
                 <th>Length ({u.length})</th>
                 <th>D/C</th>
                 <th>Status</th>
+                <th>Action</th>
               </tr>
             </thead>
             <tbody>
@@ -252,6 +311,7 @@ export default function DatabaseTables({
                         <span className="status-chip status-chip--pending">--</span>
                       )}
                     </td>
+                    <td onClick={(e) => e.stopPropagation()}><button type="button" className="btn" onClick={() => onModelEdit(deleteFrame(model, frame.id))}>Delete</button></td>
                   </tr>
                 );
               })}
@@ -487,6 +547,62 @@ export default function DatabaseTables({
               )}
             </div>
           )}
+        </div>
+      )}
+
+      {tab === "areas" && (
+        <div className="compact-table-wrap">
+          <button type="button" className="btn" onClick={() => onModelEdit(addArea(model))}>+ Add Area</button>
+          <table className="data-table">
+            <thead><tr><th>ID</th><th>Nodes</th><th>Section</th><th>Action</th></tr></thead>
+            <tbody>
+              {(model.areas ?? []).map((area) => (
+                <tr key={area.id}>
+                  <td>{area.id}</td><td>{area.joint_ids.join(", ")}</td><td>{area.section_id}</td>
+                  <td><button type="button" className="btn" onClick={() => onModelEdit(deleteArea(model, area.id))}>Delete</button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {tab === "combinations" && (
+        <div className="compact-table-wrap">
+          <div className="subtab-actions">
+            <button type="button" className="btn" onClick={() => onModelEdit(addCombination(model))}>+ Add</button>
+            <button type="button" className="btn" onClick={() => onModelEdit(createLrfdCombinationPresets(model))}>LRFD Presets</button>
+          </div>
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Name</th>
+                {(model.load_cases ?? []).map((loadCase) => (
+                  <th key={loadCase.id}>{loadCase.name} Factor</th>
+                ))}
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(model.combinations ?? []).map((combo) => (
+                <tr key={combo.id}>
+                  <td>{combo.id}</td>
+                  <td>{combo.name ?? combo.id}</td>
+                  {(model.load_cases ?? []).map((loadCase) => (
+                    <td key={loadCase.id}>
+                      <FactorCell
+                        ariaLabel={`${combo.id} ${loadCase.id} factor`}
+                        value={combo.factors[loadCase.id] ?? 0}
+                        onCommit={(factor) => onModelEdit(updateCombinationFactor(model, combo.id, loadCase.id, factor))}
+                      />
+                    </td>
+                  ))}
+                  <td><button type="button" className="btn" onClick={() => onModelEdit(deleteCombination(model, combo.id))}>Delete</button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       )}
 

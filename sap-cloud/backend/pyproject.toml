@@ -11,6 +11,14 @@ dependencies = [
   "scipy>=1.15,<2.0",
 ]
 
+[project.optional-dependencies]
+postgres = [
+  "psycopg[binary]>=3.2,<4.0",
+]
+opensees = [
+  "openseespy>=3.8.0.0",
+]
+
 [dependency-groups]
 dev = [
   "pytest>=8.3,<9.0",

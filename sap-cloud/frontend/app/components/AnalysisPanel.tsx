@@ -9,17 +9,28 @@ import {
   type LinearStaticResult,
   type ModalResult,
   type PDeltaResult,
+  type PSDResult,
   type PushoverResult,
   runConcreteDesign,
   runLinearStatic,
   runModalAnalysis,
   runPDelta,
+  runPsdAnalysis,
   runPushover,
+  runSniConcreteBeam,
+  runSniSeismic,
+  runSniSeismicSteel,
   runSpectrumAnalysis,
+  runSteadyStateFrf,
   runSteelCheck,
+  runTimeHistory,
+  type SniDesignTrace,
+  type SniSeismicResult,
   type SpectrumParameters,
   type SpectrumResult,
+  type SteadyStateResult,
   type StructuralModelPayload,
+  type TimeHistoryResult,
 } from "../../lib/api";
 import {
   type DisplayUnitSystem,
@@ -31,7 +42,7 @@ import {
   UNIT_LABELS,
 } from "../../lib/units";
 
-type AnalysisSubTab = "static-modal" | "spectrum" | "p-delta" | "pushover" | "design";
+type AnalysisSubTab = "static-modal" | "spectrum" | "time-history" | "frf-psd" | "p-delta" | "pushover" | "design" | "sni";
 
 interface AnalysisPanelProps {
   model: StructuralModelPayload;
@@ -42,6 +53,10 @@ interface AnalysisPanelProps {
   spectrumResult: SpectrumResult | null;
   pDeltaResult: PDeltaResult | null;
   pushoverResult: PushoverResult | null;
+  timeHistoryResult?: TimeHistoryResult | null;
+  frfResult?: SteadyStateResult | null;
+  psdResult?: PSDResult | null;
+  sniSeismicResult?: SniSeismicResult | null;
   steelChecks: DesignCheck[];
   concreteChecks: ConcreteCheck[];
   onStaticResult: (res: LinearStaticResult) => void;
@@ -49,6 +64,10 @@ interface AnalysisPanelProps {
   onSpectrumResult: (res: SpectrumResult) => void;
   onPDeltaResult: (res: PDeltaResult) => void;
   onPushoverResult: (res: PushoverResult) => void;
+  onTimeHistoryResult?: (res: TimeHistoryResult) => void;
+  onFrfResult?: (res: SteadyStateResult) => void;
+  onPsdResult?: (res: PSDResult) => void;
+  onSniSeismicResult?: (res: SniSeismicResult) => void;
   onSteelChecks: (checks: DesignCheck[]) => void;
   onConcreteCheck: (check: ConcreteCheck) => void;
 }
@@ -71,6 +90,7 @@ export default function AnalysisPanel(props: AnalysisPanelProps) {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState<Record<string, boolean>>({});
   const [steelNote, setSteelNote] = useState<string | null>(null);
+  const [driftLimit, setDriftLimit] = useState("0.020");
 
   // Spectrum params
   const [sds, setSds] = useState("0.8");
@@ -78,12 +98,35 @@ export default function AnalysisPanel(props: AnalysisPanelProps) {
   const [tl, setTl] = useState("8");
   const [rFactor, setRFactor] = useState("8");
   const [ieFactor, setIeFactor] = useState("1");
+  const [combinationMethod, setCombinationMethod] = useState<"SRSS" | "CQC">("SRSS");
+  const [dampingRatio, setDampingRatio] = useState("0.05");
 
   // P-Delta params
   const [loadFactor, setLoadFactor] = useState("1.0");
 
   // Pushover params
   const [pushSteps, setPushSteps] = useState("20");
+
+  // Time history & FRF/PSD params
+  const [thMethod, setThMethod] = useState<"newmark" | "hht">("newmark");
+  const [thDt, setThDt] = useState("0.01");
+  const [thDuration, setThDuration] = useState("2.0");
+  const [thDamping, setThDamping] = useState("0.05");
+  const [thAlphaOs, setThAlphaOs] = useState("0.9");
+  const [frfMinHz, setFrfMinHz] = useState("0.5");
+  const [frfMaxHz, setFrfMaxHz] = useState("15");
+  const [frfDamping, setFrfDamping] = useState("0.05");
+  const [psdInputVal, setPsdInputVal] = useState("1000");
+
+  // SNI 1726:2019 5-story default parameters (matches §15.3 benchmark)
+  const [sniStories, setSniStories] = useState("5");
+  const [sniStoryWeight, setSniStoryWeight] = useState("4000");
+  const [sniStoryHeight, setSniStoryHeight] = useState("4.0");
+  const [sniSds, setSniSds] = useState("0.90");
+  const [sniSd1, setSniSd1] = useState("0.50");
+  const [sniR, setSniR] = useState("8.0");
+  const [sniConcreteTrace, setSniConcreteTrace] = useState<SniDesignTrace | null>(null);
+  const [sniSteelTrace, setSniSteelTrace] = useState<SniDesignTrace | null>(null);
 
   // Concrete design params
   const defaultRect = useMemo(() => {
@@ -136,6 +179,8 @@ export default function AnalysisPanel(props: AnalysisPanelProps) {
         tl: Number(tl) || 8,
         r: Math.max(0.1, Number(rFactor) || 1),
         ie: Number(ieFactor) || 1,
+        combination_method: combinationMethod,
+        damping_ratio: Number(dampingRatio) || 0.05,
       };
       const res = await runSpectrumAnalysis(model, { parameters: params });
       props.onSpectrumResult(res);
@@ -155,6 +200,76 @@ export default function AnalysisPanel(props: AnalysisPanelProps) {
       const st = Math.max(2, Math.min(100, Math.round(Number(pushSteps) || 20)));
       const res = await runPushover(model, st);
       props.onPushoverResult(res);
+    });
+  }
+
+  async function handleRunTimeHistory() {
+    await withRun("timeHistory", async () => {
+      const res = await runTimeHistory(model, {
+        dt: Number(thDt) || 0.01,
+        duration_s: Number(thDuration) || 2.0,
+        damping_ratio: Number(thDamping) || 0.05,
+        method: thMethod,
+        alpha_os: Number(thAlphaOs) || 0.9,
+      });
+      props.onTimeHistoryResult?.(res);
+    });
+  }
+
+  async function handleRunFrfPsd() {
+    await withRun("frfPsd", async () => {
+      const fmin = Number(frfMinHz) || 0.5;
+      const fmax = Number(frfMaxHz) || 15.0;
+      const xi = Number(frfDamping) || 0.05;
+      const [frfRes, psdRes] = await Promise.all([
+        runSteadyStateFrf(model, { freq_min_hz: fmin, freq_max_hz: fmax, n_points: 80, damping_ratio: xi }),
+        runPsdAnalysis(model, { freq_min_hz: fmin, freq_max_hz: fmax, n_points: 80, input_psd_value: Number(psdInputVal) || 1000, damping_ratio: xi }),
+      ]);
+      props.onFrfResult?.(frfRes);
+      props.onPsdResult?.(psdRes);
+    });
+  }
+
+  async function handleRunSniSeismic() {
+    await withRun("sniSeismic", async () => {
+      const n = Math.max(1, Math.min(30, Math.round(Number(sniStories) || 5)));
+      const w = Number(sniStoryWeight) || 4000;
+      const h = Number(sniStoryHeight) || 4.0;
+      const res = await runSniSeismic({
+        story_weights_kn: Array(n).fill(w),
+        story_heights_m: Array(n).fill(h),
+        sds: Number(sniSds) || 0.9,
+        sd1: Number(sniSd1) || 0.5,
+        r_factor: Number(sniR) || 8.0,
+        ie_factor: 1.0,
+      });
+      props.onSniSeismicResult?.(res);
+    });
+  }
+
+  async function handleRunSniConcreteAndSteel() {
+    await withRun("sniExtra", async () => {
+      const [cRes, sRes] = await Promise.all([
+        runSniConcreteBeam({
+          member_id: props.selectedMember || "B1",
+          width_m: 0.35,
+          depth_m: 0.60,
+          factored_moment_knm: 180.0,
+          factored_shear_kn: 110.0,
+          fc_mpa: 28.0,
+          fy_mpa: 420.0,
+        }),
+        runSniSeismicSteel({
+          member_id: props.selectedMember || "C1",
+          designation: "W14X68",
+          ductility_class: "SMF",
+          fy_mpa: 345.0,
+          sum_mpc_knm: 1400.0,
+          sum_mpb_knm: 1000.0,
+        }),
+      ]);
+      setSniConcreteTrace(cRes);
+      setSniSteelTrace(sRes);
     });
   }
 
@@ -275,6 +390,39 @@ export default function AnalysisPanel(props: AnalysisPanelProps) {
     return { w, h, pad, path, pts, H };
   }, [props.pushoverResult, model]);
 
+  const thSvg = useMemo(() => {
+    const th = props.timeHistoryResult;
+    if (!th || !th.times.length) return null;
+    const w = 280;
+    const h = 110;
+    const pad = 20;
+    const maxT = Math.max(th.times[th.times.length - 1] ?? 1, 1e-6);
+    const maxU = Math.max(...th.displacement_history.map((x) => Math.abs(x)), 1e-9);
+    const sx = (t: number) => pad + (t / maxT) * (w - 2 * pad);
+    const sy = (val: number) => h / 2 - (val / (maxU * 1.15)) * ((h - 2 * pad) / 2);
+    const path = th.displacement_history
+      .map((val, i) => `${i === 0 ? "M" : "L"}${sx(th.times[i] ?? 0).toFixed(1)},${sy(val).toFixed(1)}`)
+      .join(" ");
+    return { w, h, pad, path };
+  }, [props.timeHistoryResult]);
+
+  const frfSvg = useMemo(() => {
+    const frf = props.frfResult;
+    if (!frf || !frf.frequencies_hz.length) return null;
+    const w = 280;
+    const h = 110;
+    const pad = 20;
+    const minF = frf.frequencies_hz[0] ?? 0;
+    const maxF = Math.max(frf.frequencies_hz[frf.frequencies_hz.length - 1] ?? 1, minF + 1e-6);
+    const maxM = Math.max(...frf.magnitudes, 1e-12);
+    const sx = (f: number) => pad + ((f - minF) / (maxF - minF)) * (w - 2 * pad);
+    const sy = (m: number) => h - pad - (m / (maxM * 1.1)) * (h - 2 * pad);
+    const path = frf.magnitudes
+      .map((m, i) => `${i === 0 ? "M" : "L"}${sx(frf.frequencies_hz[i] ?? 0).toFixed(1)},${sy(m).toFixed(1)}`)
+      .join(" ");
+    return { w, h, pad, path };
+  }, [props.frfResult]);
+
   const staticEnv = useMemo(
     () => (props.staticResult ? envelopeDemandsFromStations(props.staticResult.member_stations) : null),
     [props.staticResult],
@@ -293,9 +441,12 @@ export default function AnalysisPanel(props: AnalysisPanelProps) {
         {([
           ["static-modal", "Static & Modal"],
           ["spectrum", "Response Spectrum"],
+          ["time-history", "Time History"],
+          ["frf-psd", "FRF / PSD"],
           ["p-delta", "P-Delta"],
           ["pushover", "Pushover"],
           ["design", "Design"],
+          ["sni", "SNI Codes"],
         ] as [AnalysisSubTab, string][]).map(([id, label]) => (
           <button
             key={id}
@@ -336,6 +487,68 @@ export default function AnalysisPanel(props: AnalysisPanelProps) {
               </span>
             )}
           </div>
+          {props.staticResult && (
+            <div className="muted-note" data-testid="solver-provenance" style={{ fontSize: "0.75rem", marginBottom: "0.5rem" }}>
+              <strong>Provenance:</strong>{" "}
+              {props.staticResult.solver_version ?? "direct-stiffness-sparse-v1"} ·{" "}
+              units: {props.staticResult.units ?? "SI"} ·{" "}
+              {props.staticResult.model_hash ? `hash: ${props.staticResult.model_hash.slice(0, 12)}… · ` : ""}
+              {props.staticResult.equilibrium_residual !== undefined
+                ? `residual: ${props.staticResult.equilibrium_residual.toExponential(2)} · `
+                : ""}
+              {props.staticResult.timestamp_utc ?? ""}
+            </div>
+          )}
+          {props.staticResult && model.joints.some((j) => j.restraint_id) && (
+            <div className="compact-table-wrap" style={{ marginBottom: "0.5rem" }}>
+              <table className="data-table" aria-label="Support reactions">
+                <thead>
+                  <tr>
+                    <th>Support</th>
+                    <th>FX ({u.force})</th>
+                    <th>FY ({u.force})</th>
+                    <th>FZ ({u.force})</th>
+                    <th>MX ({u.moment})</th>
+                    <th>MY ({u.moment})</th>
+                    <th>MZ ({u.moment})</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {model.joints
+                    .filter((j) => j.restraint_id)
+                    .map((j) => {
+                      const rv = props.staticResult!.reactions[j.id] ?? [0, 0, 0, 0, 0, 0];
+                      return (
+                        <tr key={j.id}>
+                          <td>{j.id}</td>
+                          <td>{formatQuantity(rv[0], "force", unitSystem)}</td>
+                          <td>{formatQuantity(rv[1], "force", unitSystem)}</td>
+                          <td>{formatQuantity(rv[2], "force", unitSystem)}</td>
+                          <td>{formatQuantity(rv[3], "moment", unitSystem)}</td>
+                          <td>{formatQuantity(rv[4], "moment", unitSystem)}</td>
+                          <td>{formatQuantity(rv[5], "moment", unitSystem)}</td>
+                        </tr>
+                      );
+                    })}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {props.staticResult?.story_drifts && props.staticResult.story_drifts.length > 0 && (
+            <div className="compact-table-wrap">
+              <label className="field"><span>Drift limit</span><input aria-label="Interstory drift limit" value={driftLimit} onChange={(e) => setDriftLimit(e.target.value)} /></label>
+              <table className="data-table">
+                <thead><tr><th>Story</th><th>Height (m)</th><th>Drift ratio</th><th>Limit</th><th>Status</th></tr></thead>
+                <tbody>
+                  {props.staticResult.story_drifts.map((row) => {
+                    const limit = Number(driftLimit) || row.limit;
+                    const status = row.drift_ratio <= limit ? "PASS" : "FAIL";
+                    return <tr key={row.story}><td>{row.story}</td><td>{row.height_m.toFixed(3)}</td><td>{row.drift_ratio.toFixed(5)}</td><td>{limit.toFixed(3)}</td><td>{status}</td></tr>;
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
 
           <div className="split-tables">
             <div className="compact-table-wrap">
@@ -432,6 +645,17 @@ export default function AnalysisPanel(props: AnalysisPanelProps) {
               <span>Ie</span>
               <input aria-label="Ie factor" value={ieFactor} onChange={(e) => setIeFactor(e.target.value)} />
             </label>
+            <label className="field">
+              <span>Combination</span>
+              <select aria-label="Spectrum combination method" value={combinationMethod} onChange={(e) => setCombinationMethod(e.target.value as "SRSS" | "CQC")}>
+                <option value="SRSS">SRSS</option>
+                <option value="CQC">CQC</option>
+              </select>
+            </label>
+            <label className="field">
+              <span>Damping ξ</span>
+              <input aria-label="Damping ratio" value={dampingRatio} onChange={(e) => setDampingRatio(e.target.value)} />
+            </label>
             <button
               id="btn-run-spectrum"
               type="button"
@@ -515,6 +739,152 @@ export default function AnalysisPanel(props: AnalysisPanelProps) {
               </tbody>
             </table>
           </div>
+        </div>
+      )}
+
+      {tab === "time-history" && (
+        <div className="tab-content spectrum-layout">
+          <div className="param-grid">
+            <label className="field" style={{ minWidth: 118 }}>
+              <span>Method</span>
+              <select aria-label="Time history method" value={thMethod} onChange={(e) => setThMethod(e.target.value as "newmark" | "hht")} style={{ width: "100%" }}>
+                <option value="newmark">Newmark</option>
+                <option value="hht">HHT-α (OS)</option>
+              </select>
+            </label>
+            <label className="field"><span>dt (s)</span><input aria-label="Time step dt" value={thDt} onChange={(e) => setThDt(e.target.value)} /></label>
+            <label className="field"><span>Duration (s)</span><input aria-label="Duration s" value={thDuration} onChange={(e) => setThDuration(e.target.value)} /></label>
+            <label className="field"><span>Damping ξ</span><input aria-label="TH damping ratio" value={thDamping} onChange={(e) => setThDamping(e.target.value)} /></label>
+            {thMethod === "hht" && (
+              <label className="field"><span>α (OpenSees)</span><input aria-label="HHT alpha OpenSees" value={thAlphaOs} onChange={(e) => setThAlphaOs(e.target.value)} /></label>
+            )}
+            <button id="btn-run-time-history" type="button" className="btn btn-primary" disabled={Boolean(loading.timeHistory)} onClick={() => void handleRunTimeHistory()}>
+              {loading.timeHistory ? "Running..." : "Run Time History"}
+            </button>
+          </div>
+          {thSvg && (
+            <div className="chart-box">
+              <span className="chart-title">Displacement History ({props.timeHistoryResult?.monitored_joint_id})</span>
+              <svg width={thSvg.w} height={thSvg.h} viewBox={`0 0 ${thSvg.w} ${thSvg.h}`}>
+                <line x1={thSvg.pad} y1={thSvg.h / 2} x2={thSvg.w - thSvg.pad} y2={thSvg.h / 2} stroke="#475569" />
+                <path d={thSvg.path} fill="none" stroke="#38bdf8" strokeWidth={1.8} />
+              </svg>
+            </div>
+          )}
+          {props.timeHistoryResult ? (
+            <div className="metrics-row metrics-row--wide">
+              <div className="metric-box"><span className="metric-label">Peak Disp</span><span className="metric-value">{formatDisp(props.timeHistoryResult.peak_displacement_m, unitSystem)}</span></div>
+              <div className="metric-box"><span className="metric-label">Peak Base Shear</span><span className="metric-value">{formatQuantity(props.timeHistoryResult.peak_base_shear_n, "force", unitSystem)} {u.force}</span></div>
+              <div className="metric-box"><span className="metric-label">Energy Err</span><span className="metric-value">{(props.timeHistoryResult.max_energy_balance_error * 100).toFixed(4)}%</span></div>
+              <div className="metric-box"><span className="metric-label">Solver</span><span className="metric-value">{props.timeHistoryResult.solver_version}</span></div>
+            </div>
+          ) : (
+            <div className="empty-cell">Run direct-integration time history (Newmark or HHT-α) on the current model.</div>
+          )}
+        </div>
+      )}
+
+      {tab === "frf-psd" && (
+        <div className="tab-content spectrum-layout">
+          <div className="param-grid">
+            <label className="field"><span>f min (Hz)</span><input aria-label="FRF min frequency" value={frfMinHz} onChange={(e) => setFrfMinHz(e.target.value)} /></label>
+            <label className="field"><span>f max (Hz)</span><input aria-label="FRF max frequency" value={frfMaxHz} onChange={(e) => setFrfMaxHz(e.target.value)} /></label>
+            <label className="field"><span>Damping ξ</span><input aria-label="FRF damping ratio" value={frfDamping} onChange={(e) => setFrfDamping(e.target.value)} /></label>
+            <label className="field"><span>Input S₀</span><input aria-label="PSD input level" value={psdInputVal} onChange={(e) => setPsdInputVal(e.target.value)} /></label>
+            <button id="btn-run-frf-psd" type="button" className="btn btn-primary" disabled={Boolean(loading.frfPsd)} onClick={() => void handleRunFrfPsd()}>
+              {loading.frfPsd ? "Running..." : "Run FRF & PSD"}
+            </button>
+          </div>
+          {frfSvg && (
+            <div className="chart-box">
+              <span className="chart-title">Steady-State FRF |U(f)| ({props.frfResult?.monitored_joint_id})</span>
+              <svg width={frfSvg.w} height={frfSvg.h} viewBox={`0 0 ${frfSvg.w} ${frfSvg.h}`}>
+                <line x1={frfSvg.pad} y1={frfSvg.h - frfSvg.pad} x2={frfSvg.w - frfSvg.pad} y2={frfSvg.h - frfSvg.pad} stroke="#475569" />
+                <path d={frfSvg.path} fill="none" stroke="#f59e0b" strokeWidth={1.8} />
+              </svg>
+            </div>
+          )}
+          {(props.frfResult || props.psdResult) ? (
+            <div className="metrics-row metrics-row--wide">
+              {props.frfResult && (
+                <>
+                  <div className="metric-box"><span className="metric-label">Resonance f</span><span className="metric-value">{props.frfResult.resonance_frequency_hz.toFixed(2)} Hz</span></div>
+                  <div className="metric-box"><span className="metric-label">Peak |U(f)|</span><span className="metric-value">{props.frfResult.peak_magnitude.toExponential(3)} m</span></div>
+                </>
+              )}
+              {props.psdResult && (
+                <div className="metric-box"><span className="metric-label">PSD RMS</span><span className="metric-value">{props.psdResult.rms_response.toExponential(3)} m</span></div>
+              )}
+            </div>
+          ) : (
+            <div className="empty-cell">Run steady-state frequency response and PSD RMS analysis on the current model.</div>
+          )}
+        </div>
+      )}
+
+      {tab === "sni" && (
+        <div className="tab-content spectrum-layout">
+          <div className="param-grid">
+            <label className="field"><span>Stories</span><input aria-label="SNI stories" value={sniStories} onChange={(e) => setSniStories(e.target.value)} /></label>
+            <label className="field"><span>w/story (kN)</span><input aria-label="SNI story weight" value={sniStoryWeight} onChange={(e) => setSniStoryWeight(e.target.value)} /></label>
+            <label className="field"><span>h/story (m)</span><input aria-label="SNI story height" value={sniStoryHeight} onChange={(e) => setSniStoryHeight(e.target.value)} /></label>
+            <label className="field"><span>SDS (g)</span><input aria-label="SNI SDS" value={sniSds} onChange={(e) => setSniSds(e.target.value)} /></label>
+            <label className="field"><span>SD1 (g)</span><input aria-label="SNI SD1" value={sniSd1} onChange={(e) => setSniSd1(e.target.value)} /></label>
+            <label className="field"><span>R</span><input aria-label="SNI R" value={sniR} onChange={(e) => setSniR(e.target.value)} /></label>
+            <button id="btn-run-sni-seismic" type="button" className="btn btn-primary" disabled={Boolean(loading.sniSeismic)} onClick={() => void handleRunSniSeismic()}>
+              {loading.sniSeismic ? "Running..." : "Run SNI 1726 Seismic"}
+            </button>
+            <button id="btn-run-sni-extra" type="button" className="btn" disabled={Boolean(loading.sniExtra)} onClick={() => void handleRunSniConcreteAndSteel()}>
+              {loading.sniExtra ? "Checking..." : "Check SNI 2847 / 7860"}
+            </button>
+          </div>
+          {(sniConcreteTrace || sniSteelTrace) && (
+            <div className="metrics-row metrics-row--wide">
+              {sniConcreteTrace && (
+                <div className="metric-box">
+                  <span className="metric-label">SNI 2847:2019 Beam</span>
+                  <span className="metric-value">{sniConcreteTrace.status} (D/C {sniConcreteTrace.utilization_ratio.toFixed(3)})</span>
+                </div>
+              )}
+              {sniSteelTrace && (
+                <div className="metric-box">
+                  <span className="metric-label">SNI 7860:2020 SMF</span>
+                  <span className="metric-value">{sniSteelTrace.status} (D/C {sniSteelTrace.utilization_ratio.toFixed(3)})</span>
+                </div>
+              )}
+            </div>
+          )}
+          {props.sniSeismicResult ? (
+            <>
+              <div className="metrics-row metrics-row--wide">
+                <div className="metric-box"><span className="metric-label">Period Tₐ</span><span className="metric-value">{props.sniSeismicResult.approximate_period_s.toFixed(3)} s</span></div>
+                <div className="metric-box"><span className="metric-label">Governing Cₛ</span><span className="metric-value">{props.sniSeismicResult.cs_governing.toFixed(4)}</span></div>
+                <div className="metric-box"><span className="metric-label">Base Shear V</span><span className="metric-value">{props.sniSeismicResult.base_shear_kn.toFixed(1)} kN</span></div>
+                <div className="metric-box"><span className="metric-label">Total W</span><span className="metric-value">{props.sniSeismicResult.total_weight_kn.toFixed(0)} kN</span></div>
+              </div>
+              <div className="muted-note" style={{ fontSize: "0.75rem" }}>
+                <strong>Clause:</strong> {props.sniSeismicResult.governing_clause}
+              </div>
+              <div className="compact-table-wrap">
+                <table className="data-table" aria-label="SNI 1726 story forces">
+                  <thead><tr><th>Story</th><th>W (kN)</th><th>hₓ (m)</th><th>Fₓ (kN)</th><th>Vₓ (kN)</th></tr></thead>
+                  <tbody>
+                    {props.sniSeismicResult.stories.map((st) => (
+                      <tr key={st.story}>
+                        <td>{st.story}</td>
+                        <td>{st.weight_kn.toFixed(0)}</td>
+                        <td>{st.cumulative_height_m.toFixed(1)}</td>
+                        <td>{st.force_kn.toFixed(1)}</td>
+                        <td>{st.story_shear_kn.toFixed(1)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          ) : (
+            <div className="empty-cell">Run SNI 1726:2019 Equivalent Lateral Force base shear &amp; vertical distribution check.</div>
+          )}
         </div>
       )}
 
@@ -672,6 +1042,11 @@ export default function AnalysisPanel(props: AnalysisPanelProps) {
                     <th>Axial ({u.force})</th>
                     <th>Moment ({u.moment})</th>
                     <th>D/C</th>
+                    <th>Axial Ratio</th>
+                    <th>Moment Ratio</th>
+                    <th>Shear Ratio</th>
+                    <th>Equation</th>
+                    <th>φPn / φMn / φVn</th>
                     <th>Status</th>
                   </tr>
                 </thead>
@@ -683,6 +1058,11 @@ export default function AnalysisPanel(props: AnalysisPanelProps) {
                         <td>{formatQuantity(c.axial_demand, "force", unitSystem)}</td>
                         <td>{formatQuantity(c.moment_demand, "moment", unitSystem)}</td>
                         <td>{formatNumber(c.ratio)}</td>
+                        <td>{formatNumber(c.axial_ratio ?? 0)}</td>
+                        <td>{formatNumber(c.moment_ratio ?? 0)}</td>
+                        <td>{formatNumber(c.shear_ratio ?? 0)}</td>
+                        <td>{c.governing_equation ?? "--"}</td>
+                        <td>{formatQuantity(c.phi_pn ?? 0, "force", unitSystem)} / {formatQuantity(c.phi_mn ?? 0, "moment", unitSystem)} / {formatQuantity(c.phi_vn ?? 0, "force", unitSystem)}</td>
                         <td>
                           <span
                             className={`status-chip ${

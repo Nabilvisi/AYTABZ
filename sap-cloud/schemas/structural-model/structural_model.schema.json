@@ -1,0 +1,964 @@
+{
+  "$defs": {
+    "Area": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "joint_ids": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 4,
+          "minItems": 3,
+          "title": "Joint Ids",
+          "type": "array"
+        },
+        "section_id": {
+          "minLength": 1,
+          "title": "Section Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "joint_ids",
+        "section_id"
+      ],
+      "title": "Area",
+      "type": "object"
+    },
+    "AreaLoad": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "area_id": {
+          "minLength": 1,
+          "title": "Area Id",
+          "type": "string"
+        },
+        "pattern_id": {
+          "minLength": 1,
+          "title": "Pattern Id",
+          "type": "string"
+        },
+        "type": {
+          "default": "uniform",
+          "enum": [
+            "uniform",
+            "temperature"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "direction": {
+          "default": "FZ",
+          "enum": [
+            "FZ",
+            "TEMP"
+          ],
+          "title": "Direction",
+          "type": "string"
+        },
+        "value": {
+          "default": 0.0,
+          "title": "Value",
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "area_id",
+        "pattern_id"
+      ],
+      "title": "AreaLoad",
+      "type": "object"
+    },
+    "AreaSection": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "material_id": {
+          "minLength": 1,
+          "title": "Material Id",
+          "type": "string"
+        },
+        "thickness": {
+          "exclusiveMinimum": 0,
+          "title": "Thickness",
+          "type": "number"
+        },
+        "type": {
+          "default": "shell",
+          "enum": [
+            "shell",
+            "membrane",
+            "plate"
+          ],
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "material_id",
+        "thickness"
+      ],
+      "title": "AreaSection",
+      "type": "object"
+    },
+    "CircularSection": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "circular",
+          "default": "circular",
+          "title": "Kind",
+          "type": "string"
+        },
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "material_id": {
+          "minLength": 1,
+          "title": "Material Id",
+          "type": "string"
+        },
+        "diameter": {
+          "exclusiveMinimum": 0,
+          "title": "Diameter",
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "material_id",
+        "diameter"
+      ],
+      "title": "CircularSection",
+      "type": "object"
+    },
+    "Frame": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "joint_i_id": {
+          "minLength": 1,
+          "title": "Joint I Id",
+          "type": "string"
+        },
+        "joint_j_id": {
+          "minLength": 1,
+          "title": "Joint J Id",
+          "type": "string"
+        },
+        "section_id": {
+          "minLength": 1,
+          "title": "Section Id",
+          "type": "string"
+        },
+        "releases_i": {
+          "items": {
+            "type": "boolean"
+          },
+          "maxItems": 6,
+          "minItems": 6,
+          "title": "Releases I",
+          "type": "array"
+        },
+        "releases_j": {
+          "items": {
+            "type": "boolean"
+          },
+          "maxItems": 6,
+          "minItems": 6,
+          "title": "Releases J",
+          "type": "array"
+        },
+        "offset_i": {
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "title": "Offset I",
+          "type": "array"
+        },
+        "offset_j": {
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "title": "Offset J",
+          "type": "array"
+        },
+        "formulation": {
+          "default": "euler_bernoulli",
+          "enum": [
+            "euler_bernoulli",
+            "timoshenko"
+          ],
+          "title": "Formulation",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "joint_i_id",
+        "joint_j_id",
+        "section_id"
+      ],
+      "title": "Frame",
+      "type": "object"
+    },
+    "FrameLoad": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "frame_id": {
+          "minLength": 1,
+          "title": "Frame Id",
+          "type": "string"
+        },
+        "pattern_id": {
+          "minLength": 1,
+          "title": "Pattern Id",
+          "type": "string"
+        },
+        "type": {
+          "default": "distributed",
+          "enum": [
+            "point",
+            "distributed",
+            "temperature"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "direction": {
+          "default": "P",
+          "enum": [
+            "P",
+            "V2",
+            "V3",
+            "T",
+            "M2",
+            "M3",
+            "TEMP"
+          ],
+          "title": "Direction",
+          "type": "string"
+        },
+        "relative_positions": {
+          "items": {
+            "type": "number"
+          },
+          "title": "Relative Positions",
+          "type": "array"
+        },
+        "values": {
+          "items": {
+            "type": "number"
+          },
+          "title": "Values",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "frame_id",
+        "pattern_id"
+      ],
+      "title": "FrameLoad",
+      "type": "object"
+    },
+    "IShapeSection": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "i_shape",
+          "default": "i_shape",
+          "title": "Kind",
+          "type": "string"
+        },
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "material_id": {
+          "minLength": 1,
+          "title": "Material Id",
+          "type": "string"
+        },
+        "depth": {
+          "exclusiveMinimum": 0,
+          "title": "Depth",
+          "type": "number"
+        },
+        "width": {
+          "exclusiveMinimum": 0,
+          "title": "Width",
+          "type": "number"
+        },
+        "web_thickness": {
+          "exclusiveMinimum": 0,
+          "title": "Web Thickness",
+          "type": "number"
+        },
+        "flange_thickness": {
+          "exclusiveMinimum": 0,
+          "title": "Flange Thickness",
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "material_id",
+        "depth",
+        "width",
+        "web_thickness",
+        "flange_thickness"
+      ],
+      "title": "IShapeSection",
+      "type": "object"
+    },
+    "Joint": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "position": {
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "title": "Position",
+          "type": "array"
+        },
+        "restraint_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Restraint Id"
+        },
+        "spring_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Spring Id"
+        },
+        "diaphragm_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Diaphragm Id"
+        },
+        "mass": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mass"
+        }
+      },
+      "required": [
+        "id",
+        "position"
+      ],
+      "title": "Joint",
+      "type": "object"
+    },
+    "JointLoad": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "joint_id": {
+          "minLength": 1,
+          "title": "Joint Id",
+          "type": "string"
+        },
+        "pattern_id": {
+          "minLength": 1,
+          "title": "Pattern Id",
+          "type": "string"
+        },
+        "values": {
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 6,
+          "minItems": 6,
+          "title": "Values",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "joint_id",
+        "pattern_id"
+      ],
+      "title": "JointLoad",
+      "type": "object"
+    },
+    "LoadCase": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "type": {
+          "default": "linear_static",
+          "enum": [
+            "linear_static",
+            "modal",
+            "response_spectrum",
+            "time_history"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "load_patterns": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "title": "Load Patterns",
+          "type": "object"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "title": "LoadCase",
+      "type": "object"
+    },
+    "LoadCombination": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "type": {
+          "default": "strength",
+          "enum": [
+            "strength",
+            "serviceability",
+            "admissible"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "factors": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "title": "Factors",
+          "type": "object"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "title": "LoadCombination",
+      "type": "object"
+    },
+    "LoadPattern": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "type": {
+          "default": "OTHER",
+          "enum": [
+            "DEAD",
+            "LIVE",
+            "WIND",
+            "SEISMIC",
+            "TEMPERATURE",
+            "OTHER"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "self_weight_multiplier": {
+          "default": 0.0,
+          "title": "Self Weight Multiplier",
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "title": "LoadPattern",
+      "type": "object"
+    },
+    "Material": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "type": {
+          "default": "other",
+          "enum": [
+            "steel",
+            "concrete",
+            "aluminum",
+            "timber",
+            "other"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "elastic_modulus": {
+          "exclusiveMinimum": 0,
+          "title": "Elastic Modulus",
+          "type": "number"
+        },
+        "shear_modulus": {
+          "exclusiveMinimum": 0,
+          "title": "Shear Modulus",
+          "type": "number"
+        },
+        "poisson_ratio": {
+          "exclusiveMaximum": 0.5,
+          "minimum": 0,
+          "title": "Poisson Ratio",
+          "type": "number"
+        },
+        "density": {
+          "minimum": 0,
+          "title": "Density",
+          "type": "number"
+        },
+        "thermal_expansion": {
+          "default": 0.0,
+          "minimum": 0,
+          "title": "Thermal Expansion",
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "elastic_modulus",
+        "shear_modulus",
+        "poisson_ratio",
+        "density"
+      ],
+      "title": "Material",
+      "type": "object"
+    },
+    "RectangularSection": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "rectangular",
+          "default": "rectangular",
+          "title": "Kind",
+          "type": "string"
+        },
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "material_id": {
+          "minLength": 1,
+          "title": "Material Id",
+          "type": "string"
+        },
+        "width": {
+          "exclusiveMinimum": 0,
+          "title": "Width",
+          "type": "number"
+        },
+        "height": {
+          "exclusiveMinimum": 0,
+          "title": "Height",
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "material_id",
+        "width",
+        "height"
+      ],
+      "title": "RectangularSection",
+      "type": "object"
+    },
+    "Restraint": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "fixed": {
+          "items": {
+            "type": "boolean"
+          },
+          "maxItems": 6,
+          "minItems": 6,
+          "title": "Fixed",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "fixed"
+      ],
+      "title": "Restraint",
+      "type": "object"
+    },
+    "RigidDiaphragm": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "master_joint_id": {
+          "minLength": 1,
+          "title": "Master Joint Id",
+          "type": "string"
+        },
+        "joint_ids": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 2,
+          "title": "Joint Ids",
+          "type": "array"
+        },
+        "normal_axis": {
+          "default": "Z",
+          "enum": [
+            "X",
+            "Y",
+            "Z"
+          ],
+          "title": "Normal Axis",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "master_joint_id",
+        "joint_ids"
+      ],
+      "title": "RigidDiaphragm",
+      "type": "object"
+    },
+    "Spring": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "stiffness": {
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 6,
+          "minItems": 6,
+          "title": "Stiffness",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "title": "Spring",
+      "type": "object"
+    },
+    "WShapeSection": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "w_shape",
+          "default": "w_shape",
+          "title": "Kind",
+          "type": "string"
+        },
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "material_id": {
+          "minLength": 1,
+          "title": "Material Id",
+          "type": "string"
+        },
+        "designation": {
+          "minLength": 1,
+          "title": "Designation",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "material_id",
+        "designation"
+      ],
+      "title": "WShapeSection",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "default": "1.0",
+      "title": "Version",
+      "type": "string"
+    },
+    "name": {
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+    },
+    "units": {
+      "default": "SI",
+      "enum": [
+        "SI",
+        "kN_m_C",
+        "kip_ft_F",
+        "kip_in_F",
+        "Tonf_m_C"
+      ],
+      "title": "Units",
+      "type": "string"
+    },
+    "materials": {
+      "items": {
+        "$ref": "#/$defs/Material"
+      },
+      "title": "Materials",
+      "type": "array"
+    },
+    "frame_sections": {
+      "items": {
+        "discriminator": {
+          "mapping": {
+            "circular": "#/$defs/CircularSection",
+            "i_shape": "#/$defs/IShapeSection",
+            "rectangular": "#/$defs/RectangularSection",
+            "w_shape": "#/$defs/WShapeSection"
+          },
+          "propertyName": "kind"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/$defs/IShapeSection"
+          },
+          {
+            "$ref": "#/$defs/WShapeSection"
+          },
+          {
+            "$ref": "#/$defs/RectangularSection"
+          },
+          {
+            "$ref": "#/$defs/CircularSection"
+          }
+        ]
+      },
+      "title": "Frame Sections",
+      "type": "array"
+    },
+    "area_sections": {
+      "items": {
+        "$ref": "#/$defs/AreaSection"
+      },
+      "title": "Area Sections",
+      "type": "array"
+    },
+    "restraints": {
+      "items": {
+        "$ref": "#/$defs/Restraint"
+      },
+      "title": "Restraints",
+      "type": "array"
+    },
+    "springs": {
+      "items": {
+        "$ref": "#/$defs/Spring"
+      },
+      "title": "Springs",
+      "type": "array"
+    },
+    "diaphragms": {
+      "items": {
+        "$ref": "#/$defs/RigidDiaphragm"
+      },
+      "title": "Diaphragms",
+      "type": "array"
+    },
+    "joints": {
+      "items": {
+        "$ref": "#/$defs/Joint"
+      },
+      "title": "Joints",
+      "type": "array"
+    },
+    "frames": {
+      "items": {
+        "$ref": "#/$defs/Frame"
+      },
+      "title": "Frames",
+      "type": "array"
+    },
+    "areas": {
+      "items": {
+        "$ref": "#/$defs/Area"
+      },
+      "title": "Areas",
+      "type": "array"
+    },
+    "load_patterns": {
+      "items": {
+        "$ref": "#/$defs/LoadPattern"
+      },
+      "title": "Load Patterns",
+      "type": "array"
+    },
+    "load_cases": {
+      "items": {
+        "$ref": "#/$defs/LoadCase"
+      },
+      "title": "Load Cases",
+      "type": "array"
+    },
+    "combinations": {
+      "items": {
+        "$ref": "#/$defs/LoadCombination"
+      },
+      "title": "Combinations",
+      "type": "array"
+    },
+    "frame_loads": {
+      "items": {
+        "$ref": "#/$defs/FrameLoad"
+      },
+      "title": "Frame Loads",
+      "type": "array"
+    },
+    "area_loads": {
+      "items": {
+        "$ref": "#/$defs/AreaLoad"
+      },
+      "title": "Area Loads",
+      "type": "array"
+    },
+    "joint_loads": {
+      "items": {
+        "$ref": "#/$defs/JointLoad"
+      },
+      "title": "Joint Loads",
+      "type": "array"
+    }
+  },
+  "required": [
+    "name"
+  ],
+  "title": "StructuralModel",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sap-cloud.local/schemas/structural_model.schema.json",
+  "description": "Clean-room JSON Schema Draft 2020-12 reconstruction of StructuralModel (original research artifact structural_model.schema.json was not supplied)."
+}

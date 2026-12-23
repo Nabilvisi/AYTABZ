@@ -4,7 +4,7 @@ import numpy as np
 
 from sap_cloud_shared import StructuralModel
 
-from .fea_kernel import AssembledSystem
+from .fea_kernel import AssembledSystem, triangle_shell_kinematic_matrices
 
 
 def first_static_case(model: StructuralModel) -> tuple[str | None, dict[str, float] | None]:
@@ -225,3 +225,117 @@ def design_demands(stations: dict[str, dict]) -> dict[str, dict[str, float]]:
             "shear": float(shear),
         }
     return demands
+
+
+def area_stress_centroids(
+    system: AssembledSystem,
+    model: StructuralModel,
+    u: np.ndarray,
+) -> dict[str, dict[str, float]]:
+    """Recover centroid membrane, bending, and transverse-shear resultants for shell areas."""
+    out: dict[str, dict[str, float]] = {}
+    joint_by_id = {joint.id: joint for joint in model.joints}
+    section_by_id = {section.id: section for section in model.area_sections}
+    material_by_id = {material.id: material for material in model.materials}
+    for area in model.areas:
+        joint_ids = area.joint_ids[:4]
+        if len(joint_ids) not in (3, 4) or any(joint_id not in joint_by_id for joint_id in joint_ids):
+            continue
+        section = section_by_id.get(area.section_id)
+        material = material_by_id.get(section.material_id) if section else None
+        if section is None or material is None:
+            continue
+        E = float(material.elastic_modulus)
+        nu = float(material.poisson_ratio)
+        thickness = float(section.thickness)
+        G = E / (2.0 * (1.0 + nu))
+        d_mem = (E * thickness / (1.0 - nu**2)) * np.array([
+            [1.0, nu, 0.0],
+            [nu, 1.0, 0.0],
+            [0.0, 0.0, (1.0 - nu) / 2.0],
+        ])
+        d_bend = (E * thickness**3 / (12.0 * (1.0 - nu**2))) * np.array([
+            [1.0, nu, 0.0],
+            [nu, 1.0, 0.0],
+            [0.0, 0.0, (1.0 - nu) / 2.0],
+        ])
+        d_shear = (5.0 / 6.0) * G * thickness * np.eye(2)
+        tri_indices = [(0, 1, 2)] if len(joint_ids) == 3 else [(0, 1, 2), (0, 2, 3)]
+        weighted: dict[str, float] = {}
+        total_area = 0.0
+        reference_r3: np.ndarray | None = None
+        for tri in tri_indices:
+            tri_ids = [joint_ids[index] for index in tri]
+            coords = [np.asarray(joint_by_id[joint_id].position, dtype=float) for joint_id in tri_ids]
+            try:
+                r3, tri_area, b_mem, b_bend, b_shear = triangle_shell_kinematic_matrices(coords)
+            except ValueError:
+                continue
+            if reference_r3 is None:
+                reference_r3 = r3
+            local_to_area = reference_r3[:2, :] @ r3[:2, :].T
+            local_u = np.zeros(18)
+            for node_index, joint_id in enumerate(tri_ids):
+                global_u = u[system.joint_index[joint_id] * 6 : system.joint_index[joint_id] * 6 + 6]
+                local_u[node_index * 6 : node_index * 6 + 3] = r3 @ global_u[:3]
+                local_u[node_index * 6 + 3 : node_index * 6 + 6] = r3 @ global_u[3:6]
+
+            s11 = s22 = tau12 = 0.0
+            if section.type in ("shell", "membrane"):
+                membrane_dofs = local_u[[0, 1, 6, 7, 12, 13]]
+                membrane_stress = (d_mem @ (b_mem @ membrane_dofs)) / thickness
+                membrane_tensor = np.array([
+                    [membrane_stress[0], membrane_stress[2]],
+                    [membrane_stress[2], membrane_stress[1]],
+                ])
+                area_membrane_tensor = local_to_area @ membrane_tensor @ local_to_area.T
+                s11, s22, tau12 = (
+                    float(area_membrane_tensor[0, 0]),
+                    float(area_membrane_tensor[1, 1]),
+                    float(area_membrane_tensor[0, 1]),
+                )
+
+            m11 = m22 = m12 = v13 = v23 = 0.0
+            if section.type in ("shell", "plate"):
+                bending_dofs = local_u[[2, 3, 4, 8, 9, 10, 14, 15, 16]]
+                moments = d_bend @ (b_bend @ bending_dofs)
+                shears = d_shear @ (b_shear @ bending_dofs)
+                moment_tensor = np.array([[moments[0], moments[2]], [moments[2], moments[1]]])
+                area_moment_tensor = local_to_area @ moment_tensor @ local_to_area.T
+                area_shears = local_to_area @ shears
+                m11, m22, m12 = (
+                    float(area_moment_tensor[0, 0]),
+                    float(area_moment_tensor[1, 1]),
+                    float(area_moment_tensor[0, 1]),
+                )
+                v13, v23 = (float(value) for value in area_shears)
+
+            face_bending_scale = 6.0 / (thickness * thickness)
+            s11_top, s11_bottom = s11 + face_bending_scale * m11, s11 - face_bending_scale * m11
+            s22_top, s22_bottom = s22 + face_bending_scale * m22, s22 - face_bending_scale * m22
+            tau_top, tau_bottom = tau12 + face_bending_scale * m12, tau12 - face_bending_scale * m12
+            vm = float(np.sqrt(s11 * s11 - s11 * s22 + s22 * s22 + 3.0 * tau12 * tau12))
+            vm_top = float(np.sqrt(s11_top * s11_top - s11_top * s22_top + s22_top * s22_top + 3.0 * tau_top * tau_top))
+            vm_bottom = float(np.sqrt(s11_bottom * s11_bottom - s11_bottom * s22_bottom + s22_bottom * s22_bottom + 3.0 * tau_bottom * tau_bottom))
+            result = {
+                "S11": s11,
+                "S22": s22,
+                "S11_top": s11_top,
+                "S11_bottom": s11_bottom,
+                "S22_top": s22_top,
+                "S22_bottom": s22_bottom,
+                "M11": m11,
+                "M22": m22,
+                "M12": m12,
+                "V13": v13,
+                "V23": v23,
+                "von_mises": vm,
+                "von_mises_top": vm_top,
+                "von_mises_bottom": vm_bottom,
+            }
+            total_area += tri_area
+            for key, value in result.items():
+                weighted[key] = weighted.get(key, 0.0) + tri_area * value
+        if total_area > 0.0:
+            out[area.id] = {key: value / total_area for key, value in weighted.items()}
+    return out

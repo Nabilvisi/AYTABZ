@@ -62,3 +62,81 @@ export const DEFAULT_PORTAL_MODEL: StructuralModelPayload = {
   areas: [],
   area_sections: [],
 };
+
+// Exact M1 acceptance benchmark matching backend tests/benchmarks/test_first_cantilever.py:
+// L = 6.0 m, E = 200 GPa, I = 8e-5 m^4 (b = 0.1 m, h = (12*I/b)^(1/3)), P = 10 kN downward at FREE-END.
+// Closed-form Euler-Bernoulli reference: tip disp = 45.00 mm, fixed-end moment = 60.00 kN·m.
+const CANTILEVER_WIDTH_M = 0.1;
+const CANTILEVER_SECOND_MOMENT_M4 = 8e-5;
+const CANTILEVER_HEIGHT_M = Math.cbrt((12.0 * CANTILEVER_SECOND_MOMENT_M4) / CANTILEVER_WIDTH_M);
+
+export const CANTILEVER_BENCHMARK_MODEL: StructuralModelPayload = {
+  name: "6 m Cantilever Benchmark (10 kN)",
+  units: "SI",
+  materials: [
+    {
+      id: "STEEL",
+      name: "Structural Steel",
+      type: "steel",
+      elastic_modulus: 200e9,
+      shear_modulus: 77e9,
+      poisson_ratio: 0.3,
+      density: 0.0,
+    },
+  ],
+  frame_sections: [
+    {
+      kind: "rectangular",
+      id: "SECTION",
+      material_id: "STEEL",
+      width: CANTILEVER_WIDTH_M,
+      height: CANTILEVER_HEIGHT_M,
+    },
+  ],
+  restraints: [
+    {
+      id: "FIXED",
+      fixed: [true, true, true, true, true, true],
+    },
+  ],
+  joints: [
+    { id: "FIXED-END", position: [0.0, 0.0, 0.0], restraint_id: "FIXED" },
+    { id: "FREE-END", position: [6.0, 0.0, 0.0] },
+  ],
+  frames: [
+    { id: "CANTILEVER", joint_i_id: "FIXED-END", joint_j_id: "FREE-END", section_id: "SECTION" },
+  ],
+  load_patterns: [
+    { id: "LOAD", name: "Tip Load", type: "OTHER", self_weight_multiplier: 0.0 },
+  ],
+  load_cases: [
+    { id: "LC1", name: "Tip Load", type: "linear_static", load_patterns: { LOAD: 1.0 } },
+  ],
+  frame_loads: [],
+  area_loads: [],
+  joint_loads: [
+    {
+      id: "TIP-LOAD",
+      joint_id: "FREE-END",
+      pattern_id: "LOAD",
+      values: [0.0, 0.0, -10000.0, 0.0, 0.0, 0.0],
+    },
+  ],
+  areas: [],
+  area_sections: [],
+};
+
+export type ModelPresetId = "portal" | "cantilever";
+
+export const MODEL_PRESETS: Record<ModelPresetId, { label: string; model: StructuralModelPayload; defaultSelected: string }> = {
+  portal: {
+    label: "Portal Frame (6 m × 3.5 m)",
+    model: DEFAULT_PORTAL_MODEL,
+    defaultSelected: "B1",
+  },
+  cantilever: {
+    label: "6 m Cantilever Benchmark (10 kN)",
+    model: CANTILEVER_BENCHMARK_MODEL,
+    defaultSelected: "CANTILEVER",
+  },
+};

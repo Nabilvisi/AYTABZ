@@ -88,6 +88,25 @@ describe("API config and HomePage", () => {
                 C2: { xi: [0, 1], x: [0, 3.5], P: [45000, 45000], V2: [0, 0], V3: [0, 0], T: [0, 0], M2: [0, 0], M3: [0, 0], disp: [[0, 0, 0], [0.0001, 0, 0]] },
                 B1: { xi: [0, 1], x: [0, 6], P: [0, 0], V2: [0, 0], V3: [45000, -45000], T: [0, 0], M2: [30000, 30000], M3: [0, 0], disp: [[0.0001, 0, 0], [0.0001, 0, 0]] },
               },
+              case_results: {
+                LC1: {
+                  displacements: { J3: [0.0001, 0, 0, 0, 0, 0] },
+                  reactions: {},
+                  member_forces: {},
+                  member_stations: {},
+                  area_stresses: { A1: { von_mises_top: 12e6, von_mises_bottom: 8e6 } },
+                },
+              },
+              combinations: {
+                ULS: {
+                  displacements: { J3: [0.0002, 0, 0, 0, 0, 0] },
+                  reactions: {},
+                  member_forces: {},
+                  member_stations: {},
+                  area_stresses: { A1: { von_mises_top: 20e6, von_mises_bottom: 16e6 } },
+                },
+              },
+              area_stresses: { A1: { von_mises_top: 12e6, von_mises_bottom: 8e6 } },
               max_displacement_m: 0.0001,
               max_displacement_joint: "J3",
             }),
@@ -242,6 +261,20 @@ describe("API config and HomePage", () => {
     expect((capturedBodies["/export/s2k"][0] as { unit_system: string }).unit_system).toBe("kip_ft_F");
   });
 
+  it("edits each combination factor against the selected load case", async () => {
+    render(<HomePage />);
+    fireEvent.click(screen.getByRole("tab", { name: /Combinations/ }));
+    fireEvent.click(screen.getByRole("button", { name: "+ Add" }));
+
+    const factor = screen.getByLabelText(/LC1 factor/) as HTMLInputElement;
+    fireEvent.change(factor, { target: { value: "1.2" } });
+    fireEvent.blur(factor);
+
+    await waitFor(() => {
+      expect((screen.getByLabelText(/LC1 factor/) as HTMLInputElement).value).toBe("1.2");
+    });
+  });
+
   it("runs static/modal, p-delta, pushover, and spectrum from Analysis & Design tabs", async () => {
     render(<HomePage />);
     fireEvent.click(screen.getByRole("tab", { name: "Analysis & Design" }));
@@ -275,6 +308,25 @@ describe("API config and HomePage", () => {
       const tbl = document.getElementById("pushover-table");
       expect(tbl?.querySelectorAll("tbody tr").length).toBe(3);
     });
+  });
+
+  it("switches viewport results across cases and combinations and shows shell stress controls", async () => {
+    render(<HomePage />);
+    fireEvent.click(screen.getByRole("tab", { name: "Analysis & Design" }));
+    fireEvent.click(screen.getByRole("button", { name: "Run Static & Modal" }));
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Shell Stress" }).hasAttribute("disabled")).toBe(false);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Deformed Shape" }));
+    const resultSelect = screen.getByLabelText("Result case or combination") as HTMLSelectElement;
+    expect(resultSelect.value).toBe("case:LC1");
+    fireEvent.change(resultSelect, { target: { value: "combo:ULS" } });
+    expect(resultSelect.value).toBe("combo:ULS");
+
+    fireEvent.click(screen.getByRole("button", { name: "Shell Stress" }));
+    expect((screen.getByLabelText("Shell stress component") as HTMLSelectElement).value).toBe("von_mises_top");
+    expect(screen.getByLabelText("Selected object details")).toBeTruthy();
   });
 
   it("supports inline joint coordinate editing and clears stale results", async () => {

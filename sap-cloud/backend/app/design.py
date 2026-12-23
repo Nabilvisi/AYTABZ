@@ -15,6 +15,15 @@ class SteelCheckResult(BaseModel):
     capacity: float
     ratio: float
     status: str
+    axial_ratio: float = 0.0
+    moment_ratio: float = 0.0
+    shear_ratio: float = 0.0
+    governing_equation: str = "H1-1b"
+    phi_pn: float = 0.0
+    phi_mn: float = 0.0
+    phi_vn: float = 0.0
+    phi_pn_y: float = 0.0
+    phi_mn_y: float = 0.0
 
 
 class ConcreteCheckResult(BaseModel):
@@ -29,6 +38,22 @@ class ConcreteCheckResult(BaseModel):
     phi_mn: float = 0.0
     phi_vn: float = 0.0
     notes: list[str] = Field(default_factory=list)
+
+
+class ConcreteColumnPoint(BaseModel):
+    axial_capacity: float
+    moment_capacity: float
+    phi: float
+    eps_t: float
+
+
+class ConcreteColumnResult(BaseModel):
+    member_id: str
+    interaction_ratio: float
+    status: str
+    phi_curve: list[ConcreteColumnPoint]
+    phi_mn_max: float
+    phi_pn_max: float
 
 
 AISC_W_SHAPES = W_SHAPE_CATALOG
@@ -46,15 +71,86 @@ def check_steel_member(
     moment_demand: float,
     designation: str = "W12X40",
     fy_mpa: float = 345.0,
+    moment_demand_y: float = 0.0,
+    shear_demand: float = 0.0,
+    length_m: float | None = None,
+    k_factor: float = 1.0,
+    lb_m: float | None = None,
+    cb: float = 1.0,
 ) -> SteelCheckResult:
     section = AISC_W_SHAPES.get(designation.upper())
     if section is None:
         raise ValueError(f"Unknown AISC section '{designation}'")
-    capacity = section["area"] * fy_mpa * 1e6
-    moment_capacity = fy_mpa * 1e6 * section["ix"] / (section["depth"] / 2)
-    axial_ratio = abs(axial_demand) / capacity
-    moment_ratio = abs(moment_demand) / moment_capacity
-    ratio = axial_ratio + moment_ratio
+    area = float(section["area"])
+    ix = float(section["ix"])
+    iy = float(section["iy"])
+    d = float(section["depth"])
+    E = 200.0e9
+    fy = fy_mpa * 1e6
+
+    phi_c, phi_t, phi_b, phi_v = 0.90, 0.90, 0.90, 0.90
+    phi_pn = phi_c * fy * area
+    phi_mn = phi_b * fy * ix / (d / 2.0)
+    phi_mn_y = phi_b * fy * iy / (d / 2.0)
+    axial_type = "compression"
+    if length_m is not None and length_m > 0:
+        rx = math.sqrt(ix / area)
+        ry = math.sqrt(iy / area)
+        r = min(rx, ry)
+        slenderness = max(k_factor * length_m / r, 0.0)
+        sl_transition = 4.71 * math.sqrt(E / fy)
+        if slenderness <= sl_transition:
+            fcr = (0.658 ** (fy / (math.pi ** 2 * E / (slenderness ** 2)))) * fy
+        else:
+            fe = math.pi ** 2 * E / (slenderness ** 2)
+            fcr = 0.877 * fe
+        pn = fcr * area
+        phi_pn = phi_c * pn
+        phi_mn = phi_b * (section.get("zx", 1.12 * ix / (d / 2.0)) * fy)
+
+    pr = abs(axial_demand)
+    if pr <= 0:
+        axial_type = "tension"
+        phi_pn = phi_t * fy * area
+
+    # Chapter F lateral-torsional buckling (closed-form AISC 360-16 baseline)
+    if lb_m is not None and lb_m > 0:
+        sx = ix / (d / 2.0)
+        mp = fy * float(section.get("zx", 1.12 * sx))
+        lp = 1.76 * math.sqrt(ix / area) * math.sqrt(E / fy)
+        lr = 1.95 * math.sqrt(section.get("j", 1e-6) * E / (2.0 * 0.3 * fy)) * (
+            1.0 + math.sqrt(1.0 + 6.76 * (0.3 * fy * sx / (E * section.get("j", 1e-6))) ** 2)
+        )
+        if lb_m <= lp:
+            mn = mp
+        elif lb_m >= lr:
+            mn = min(mp, 0.7 * fy * sx)
+        else:
+            mn = mp - (mp - 0.7 * fy * sx) * ((lb_m - lp) / (lr - lp))
+        mn = min(mp, max(0.0, cb * mn))
+        phi_mn = phi_b * mn
+
+    prc = phi_pn
+    mrx = abs(moment_demand)
+    mry = abs(moment_demand_y)
+    mcx = max(phi_mn, 1e-12)
+    mcy = max(phi_mn_y, 1e-12)
+    moment_ratio = max(mrx / mcx, mry / mcy)
+    axial_ratio = pr / prc if prc > 0 else 1.0
+
+    if pr / prc >= 0.2:
+        interaction = pr / prc + (8.0 / 9.0) * (mrx / mcx + mry / mcy)
+        governing_equation = "H1-1a"
+    else:
+        interaction = pr / (2.0 * prc) + (mrx / mcx + mry / mcy)
+        governing_equation = "H1-1b"
+
+    tw = float(section.get("tw", d * 0.008))
+    aw = d * tw
+    phi_vn = phi_v * 0.6 * fy * aw
+    shear_ratio = abs(shear_demand) / max(phi_vn, 1e-12)
+    ratio = max(interaction, shear_ratio)
+    capacity = area * fy
     return SteelCheckResult(
         member_id=member_id,
         axial_demand=axial_demand,
@@ -62,6 +158,15 @@ def check_steel_member(
         capacity=capacity,
         ratio=ratio,
         status="PASS" if ratio <= 1.0 else "FAIL",
+        axial_ratio=axial_ratio,
+        moment_ratio=moment_ratio,
+        shear_ratio=shear_ratio,
+        governing_equation=governing_equation,
+        phi_pn=phi_pn,
+        phi_mn=phi_mn,
+        phi_vn=phi_vn,
+        phi_pn_y=phi_pn,
+        phi_mn_y=phi_mn_y,
     )
 
 
@@ -127,7 +232,10 @@ def design_reinforced_concrete(
     if disc_term >= 1.0:
         inadequate = True
         as_req = as_max
-        notes.append("Flexural section inadequate (2Rn / 0.85f'c >= 1.0); increase section size or add compression steel.")
+        notes.append(
+            "Doubly-reinforced handling recommended: 2Rn / (0.85 f'c) >= 1.0; "
+            "add compression steel and increase tension steel rather than increasing section alone."
+        )
     else:
         rho = (0.85 * fc / fy) * (1.0 - math.sqrt(1.0 - disc_term))
         as_req = rho * b * d
@@ -186,4 +294,68 @@ def design_reinforced_concrete(
         phi_mn=float(phi_mn_max),
         phi_vn=float(phi_vn),
         notes=notes,
+    )
+
+
+def design_concrete_column(
+    member_id: str,
+    width: float,
+    depth: float,
+    axial_demand: float,
+    moment_demand: float,
+    fy_mpa: float = 420.0,
+    fc_mpa: float = 28.0,
+    reinforcement_ratio: float = 0.02,
+) -> ConcreteColumnResult:
+    if width <= 0 or depth <= 0:
+        raise ValueError("width and depth must be positive")
+    if fy_mpa <= 0 or fc_mpa <= 0:
+        raise ValueError("fy_mpa and fc_mpa must be positive")
+
+    b, h = width, depth
+    ag = b * h
+    fc = fc_mpa * 1e6
+    fy = fy_mpa * 1e6
+    rho = min(0.08, max(0.01, reinforcement_ratio))
+    ast = rho * ag
+    beta1 = 0.85 if fc_mpa <= 28.0 else max(0.65, 0.85 - 0.05 * (fc_mpa - 28.0) / 7.0)
+
+    curve: list[ConcreteColumnPoint] = []
+    eps_t_values = [0.005, 0.002, 0.001, 0.0005]
+    capacities: list[tuple[float, float, float]] = []
+    for eps_t in eps_t_values:
+        phi = 0.90 if eps_t >= 0.005 else 0.65 + (eps_t - 0.001) * (0.25 / 0.004) if eps_t > 0.001 else 0.65
+        phi = min(0.90, max(0.65, phi))
+        c = 0.003 * h / max(0.003 + eps_t, 1e-6)
+        a = beta1 * c
+        pn_concrete = 0.85 * fc * b * max(0.0, h - a)
+        pn_steel = ast * fy
+        pn = pn_concrete + pn_steel
+        mn = 0.85 * fc * b * a * (h / 2.0 - a / 2.0) + ast * fy * (h / 2.0 - 0.1 * h)
+        phi_pn = phi * pn
+        phi_mn = phi * mn
+        capacities.append((phi_pn, phi_mn, phi))
+        curve.append(ConcreteColumnPoint(
+            axial_capacity=float(phi_pn),
+            moment_capacity=float(phi_mn),
+            phi=float(phi),
+            eps_t=float(eps_t),
+        ))
+
+    phi_pn_max = 0.80 * (0.85 * fc * (ag - ast) + ast * fy)
+    phi_mn_max = max(point.moment_capacity for point in curve)
+    pr = abs(axial_demand)
+    mr = abs(moment_demand)
+    if pr / max(phi_pn_max, 1e-12) >= 0.2:
+        ratio = pr / max(phi_pn_max, 1e-12) + mr / max(phi_mn_max, 1e-12)
+    else:
+        ratio = pr / (2.0 * max(phi_pn_max, 1e-12)) + mr / max(phi_mn_max, 1e-12)
+
+    return ConcreteColumnResult(
+        member_id=member_id,
+        interaction_ratio=float(ratio),
+        status="PASS" if ratio <= 1.0 else "FAIL",
+        phi_curve=curve,
+        phi_mn_max=float(phi_mn_max),
+        phi_pn_max=float(phi_pn_max),
     )

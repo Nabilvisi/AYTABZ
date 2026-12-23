@@ -125,6 +125,7 @@ class Frame(StrictModel):
     )
     offset_i: Point3D = Field(default_factory=lambda: [0.0, 0.0, 0.0], min_length=3, max_length=3)
     offset_j: Point3D = Field(default_factory=lambda: [0.0, 0.0, 0.0], min_length=3, max_length=3)
+    formulation: Literal["euler_bernoulli", "timoshenko"] = "euler_bernoulli"
 
 
 class Area(StrictModel):

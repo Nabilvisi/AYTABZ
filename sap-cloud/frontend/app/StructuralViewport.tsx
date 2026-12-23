@@ -9,7 +9,7 @@ import type { DesignCheck, MemberStations, StructuralModelPayload } from "../lib
 import { DEFAULT_PORTAL_MODEL } from "../lib/defaultModel";
 import { memberLocalAxes, modelExtent, toThreeArray, type Vec3 } from "../lib/geometry";
 import { getSectionProfile, type SectionProfile } from "../lib/sections";
-import type { ForceComponent, VizMode } from "./page";
+import type { ForceComponent, ShellStressComponent, VizMode } from "./page";
 
 class ViewportErrorBoundary extends Component<
   { children: ReactNode },
@@ -157,53 +157,100 @@ function ExtrudedMember({
   );
 }
 
-function AreasLayer({ model }: { model: StructuralModelPayload }) {
-  const { meshGeo, edgeGeo } = useMemo(() => {
-    const areas = model.areas ?? [];
-    if (!areas.length) return { meshGeo: null, edgeGeo: null };
-    const jMap = new Map(model.joints.map((j) => [j.id, toThree(j.position)]));
-    const triVerts: number[] = [];
-    const lineVerts: number[] = [];
+function AreasLayer({
+  model,
+  selected,
+  stresses,
+  stressComponent,
+  showStressContours,
+  onSelect,
+}: {
+  model: StructuralModelPayload;
+  selected: string;
+  stresses: Record<string, Record<string, number>> | null;
+  stressComponent: ShellStressComponent;
+  showStressContours: boolean;
+  onSelect: (id: string) => void;
+}) {
+  const areas = useMemo(() => {
+    const areaModels = model.areas ?? [];
+    const jointMap = new Map(model.joints.map((joint) => [joint.id, toThree(joint.position)]));
+    const maxStress = Math.max(
+      0,
+      ...Object.values(stresses ?? {}).map((stress) => Math.abs(stress[stressComponent] ?? 0)),
+    );
+    const rendered: Array<{ id: string; meshGeo: THREE.BufferGeometry; edgeGeo: THREE.BufferGeometry }> = [];
 
-    for (const area of areas) {
-      const pts = area.joint_ids.map((jid) => jMap.get(jid)).filter((p): p is THREE.Vector3 => Boolean(p));
-      if (pts.length < 3) continue;
-      triVerts.push(pts[0].x, pts[0].y, pts[0].z, pts[1].x, pts[1].y, pts[1].z, pts[2].x, pts[2].y, pts[2].z);
-      if (pts.length >= 4) {
-        triVerts.push(pts[0].x, pts[0].y, pts[0].z, pts[2].x, pts[2].y, pts[2].z, pts[3].x, pts[3].y, pts[3].z);
+    for (const area of areaModels) {
+      if (area.joint_ids.length < 3 || !area.joint_ids.every((id) => jointMap.has(id))) continue;
+      const points = area.joint_ids.map((id) => jointMap.get(id)!);
+      const triangles = points.length === 4 ? [[0, 1, 2], [0, 2, 3]] : [[0, 1, 2]];
+      const vertices: number[] = [];
+      const colors: number[] = [];
+      for (const triangle of triangles) {
+        for (const pointIndex of triangle) {
+          const point = points[pointIndex];
+          vertices.push(point.x, point.y, point.z);
+        }
+        if (showStressContours) {
+          const stress = Math.abs(stresses?.[area.id]?.[stressComponent] ?? 0);
+          const color = new THREE.Color();
+          forceColor(maxStress > 0 ? stress / maxStress : 0, color);
+          for (let index = 0; index < 3; index += 1) colors.push(color.r, color.g, color.b);
+        }
       }
-      for (let i = 0; i < pts.length; i += 1) {
-        const a = pts[i];
-        const b = pts[(i + 1) % pts.length];
-        lineVerts.push(a.x, a.y, a.z, b.x, b.y, b.z);
+
+      const meshGeo = new THREE.BufferGeometry();
+      meshGeo.setAttribute("position", new THREE.Float32BufferAttribute(vertices, 3));
+      if (showStressContours) meshGeo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+      meshGeo.computeVertexNormals();
+
+      const edgeVertices: number[] = [];
+      for (let index = 0; index < points.length; index += 1) {
+        const from = points[index];
+        const to = points[(index + 1) % points.length];
+        edgeVertices.push(from.x, from.y, from.z, to.x, to.y, to.z);
       }
+      const edgeGeo = new THREE.BufferGeometry();
+      edgeGeo.setAttribute("position", new THREE.Float32BufferAttribute(edgeVertices, 3));
+      rendered.push({ id: area.id, meshGeo, edgeGeo });
     }
-
-    const mg = new THREE.BufferGeometry();
-    mg.setAttribute("position", new THREE.Float32BufferAttribute(triVerts, 3));
-    mg.computeVertexNormals();
-    const lg = new THREE.BufferGeometry();
-    lg.setAttribute("position", new THREE.Float32BufferAttribute(lineVerts, 3));
-    return { meshGeo: mg, edgeGeo: lg };
-  }, [model]);
+    return rendered;
+  }, [model, showStressContours, stressComponent, stresses]);
 
   useEffect(() => {
     return () => {
-      meshGeo?.dispose();
-      edgeGeo?.dispose();
+      for (const area of areas) {
+        area.meshGeo.dispose();
+        area.edgeGeo.dispose();
+      }
     };
-  }, [meshGeo, edgeGeo]);
-
-  if (!meshGeo || !edgeGeo) return null;
+  }, [areas]);
 
   return (
     <group>
-      <mesh geometry={meshGeo}>
-        <meshStandardMaterial color="#a78bfa" transparent opacity={0.32} side={THREE.DoubleSide} />
-      </mesh>
-      <lineSegments geometry={edgeGeo}>
-        <lineBasicMaterial color="#c4b5fd" />
-      </lineSegments>
+      {areas.map((area) => (
+        <group key={area.id}>
+          <mesh
+            geometry={area.meshGeo}
+            onClick={(event) => {
+              event.stopPropagation();
+              onSelect(area.id);
+            }}
+          >
+            <meshStandardMaterial
+              color={showStressContours ? "#ffffff" : "#a78bfa"}
+              vertexColors={showStressContours}
+              transparent={!showStressContours}
+              opacity={showStressContours ? 0.88 : 0.32}
+              side={THREE.DoubleSide}
+            />
+          </mesh>
+          <lineSegments geometry={area.edgeGeo}>
+            <lineBasicMaterial color={selected === area.id ? "#f59e0b" : "#c4b5fd"} />
+          </lineSegments>
+        </group>
+      ))}
     </group>
   );
 }
@@ -587,6 +634,9 @@ export interface StructuralViewportProps {
   modeShape?: Record<string, number[]> | null;
   memberModeShape?: Record<string, [number, number, number][]> | null;
   memberStations?: Record<string, MemberStations> | null;
+  areaStresses?: Record<string, Record<string, number>> | null;
+  areaStressComponent?: ShellStressComponent;
+  showStressContours?: boolean;
   deformationScale?: number;
   onSelect: (id: string) => void;
 }
@@ -604,6 +654,9 @@ export default function StructuralViewport({
   modeShape = null,
   memberModeShape = null,
   memberStations = null,
+  areaStresses = null,
+  areaStressComponent = "von_mises_top",
+  showStressContours = false,
   deformationScale = 1.0,
   onSelect,
 }: StructuralViewportProps) {
@@ -721,7 +774,14 @@ export default function StructuralViewport({
           fadeDistance={gridSize * 1.5}
         />
 
-        <AreasLayer model={activeModel} />
+        <AreasLayer
+          model={activeModel}
+          selected={selected}
+          stresses={areaStresses}
+          stressComponent={areaStressComponent}
+          showStressContours={showStressContours}
+          onSelect={onSelect}
+        />
 
         {joints.map((joint) => (
           <group key={joint.id} position={joint.position}>

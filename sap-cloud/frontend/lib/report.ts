@@ -5,9 +5,13 @@ import {
   type LinearStaticResult,
   type ModalResult,
   type PDeltaResult,
+  type PSDResult,
   type PushoverResult,
+  type SniSeismicResult,
   type SpectrumResult,
+  type SteadyStateResult,
   type StructuralModelPayload,
+  type TimeHistoryResult,
 } from "./api";
 import { memberLocalAxes } from "./geometry";
 import {
@@ -27,6 +31,10 @@ export interface ReportInput {
   spectrumResult: SpectrumResult | null;
   pDeltaResult: PDeltaResult | null;
   pushoverResult: PushoverResult | null;
+  timeHistoryResult?: TimeHistoryResult | null;
+  frfResult?: SteadyStateResult | null;
+  psdResult?: PSDResult | null;
+  sniSeismicResult?: SniSeismicResult | null;
   steelChecks: DesignCheck[];
   concreteChecks: ConcreteCheck[];
   provider: string;
@@ -192,7 +200,7 @@ export function buildCalculationReport(input: ReportInput): string {
   }
   lines.push("");
 
-  lines.push("### Nonlinear Static Pushover");
+  lines.push(`### Nonlinear Static Pushover`);
   if (!input.pushoverResult) {
     lines.push("_Not run_");
   } else {
@@ -204,20 +212,41 @@ export function buildCalculationReport(input: ReportInput): string {
   }
   lines.push("");
 
+  if (input.timeHistoryResult) {
+    const th = input.timeHistoryResult;
+    lines.push("### Direct-Integration Time History");
+    lines.push(`- **Method / Solver:** ${th.method} (\`${th.solver_version}\`)`);
+    lines.push(`- **Peak Displacement:** ${formatDisp(th.peak_displacement_m, unitSystem)} at ${th.monitored_joint_id}`);
+    lines.push(`- **Peak Base Shear:** ${formatQuantity(th.peak_base_shear_n, "force", unitSystem)} ${u.force}`);
+    lines.push(`- **Energy Balance Error:** ${(th.max_energy_balance_error * 100).toFixed(4)}%`);
+    lines.push("");
+  }
+
+  if (input.frfResult || input.psdResult) {
+    lines.push("### Frequency-Domain (FRF / PSD)");
+    if (input.frfResult) {
+      lines.push(`- **FRF Resonance:** ${input.frfResult.resonance_frequency_hz.toFixed(2)} Hz (peak magnitude ${input.frfResult.peak_magnitude.toExponential(3)} m)`);
+    }
+    if (input.psdResult) {
+      lines.push(`- **PSD RMS Response:** ${input.psdResult.rms_response.toExponential(3)} m (peak at ${input.psdResult.peak_psd_frequency_hz.toFixed(2)} Hz)`);
+    }
+    lines.push("");
+  }
+
   // 3. Design Checks
   lines.push("## 3. Design Checks");
   lines.push("");
-  lines.push("### Steel (AISC 360 — Simplified Interaction)");
+  lines.push("### Steel (AISC 360-16 LRFD)");
   if (!input.steelChecks.length) {
     lines.push("_Not run_");
   } else {
-    lines.push("_Note: simplified linear interaction |P|/(A·Fy) + |M|/(Fy·Ix/c) with Fy = 345 MPa (no buckling/LTB reduction factors)._");
+    lines.push("_Note: LRFD axial compression/tension, flexure/LTB, shear, and H1-1a/H1-1b interaction checks are used where optional length/Lb data are available._");
     lines.push("");
-    lines.push(`| Member | Axial (${u.force}) | Moment (${u.moment}) | D/C | Status | Recommended |`);
-    lines.push("| --- | --- | --- | --- | --- | --- |");
+    lines.push(`| Member | Axial (${u.force}) | Moment (${u.moment}) | D/C | Axial Ratio | Moment Ratio | Shear Ratio | Equation | φPn (${u.force}) | φMn (${u.moment}) | φVn (${u.force}) | Status |`);
+    lines.push("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
     for (const c of input.steelChecks) {
       lines.push(
-        `| ${c.member_id} | ${formatQuantity(c.axial_demand, "force", unitSystem)} | ${formatQuantity(c.moment_demand, "moment", unitSystem)} | ${formatNumber(c.ratio)} | ${c.status} | ${c.recommended_section ?? "--"} |`,
+        `| ${c.member_id} | ${formatQuantity(c.axial_demand, "force", unitSystem)} | ${formatQuantity(c.moment_demand, "moment", unitSystem)} | ${formatNumber(c.ratio)} | ${formatNumber(c.axial_ratio ?? 0)} | ${formatNumber(c.moment_ratio ?? 0)} | ${formatNumber(c.shear_ratio ?? 0)} | ${c.governing_equation ?? "--"} | ${formatQuantity(c.phi_pn ?? 0, "force", unitSystem)} | ${formatQuantity(c.phi_mn ?? 0, "moment", unitSystem)} | ${formatQuantity(c.phi_vn ?? 0, "force", unitSystem)} | ${c.status} |`,
       );
     }
   }
@@ -238,12 +267,56 @@ export function buildCalculationReport(input: ReportInput): string {
   }
   lines.push("");
 
-  // 4. Provenance
+  if (input.sniSeismicResult) {
+    const sn = input.sniSeismicResult;
+    lines.push(`### Indonesian Seismic (${sn.code_name}:${sn.code_edition})`);
+    lines.push(`- **Total Weight W:** ${sn.total_weight_kn.toFixed(1)} kN | **Height h_n:** ${sn.total_height_m.toFixed(1)} m`);
+    lines.push(`- **Period T_a:** ${sn.approximate_period_s.toFixed(3)} s | **Governing C_s:** ${sn.cs_governing.toFixed(4)} | **Base Shear V:** ${sn.base_shear_kn.toFixed(1)} kN`);
+    lines.push(`- **Governing Clause:** ${sn.governing_clause}`);
+    lines.push("");
+    lines.push("| Story | W (kN) | h_x (m) | F_x (kN) | V_x (kN) |");
+    lines.push("| --- | --- | --- | --- | --- |");
+    for (const st of sn.stories) {
+      lines.push(`| ${st.story} | ${st.weight_kn.toFixed(1)} | ${st.cumulative_height_m.toFixed(1)} | ${st.force_kn.toFixed(1)} | ${st.story_shear_kn.toFixed(1)} |`);
+    }
+    lines.push("");
+  }
+
+  // 4. Provenance & Known Limitations
   lines.push("## 4. Provenance");
   lines.push("");
+  if (input.staticResult) {
+    const sr = input.staticResult;
+    if (sr.model_hash) lines.push(`- **Model Hash (SHA-256):** \`${sr.model_hash}\``);
+    if (sr.solver_version) lines.push(`- **Solver Version:** \`${sr.solver_version}\``);
+    if (sr.units) lines.push(`- **Solver Units:** ${sr.units}`);
+    if (sr.equilibrium_residual !== undefined) {
+      lines.push(`- **Relative Equilibrium Residual:** ${sr.equilibrium_residual.toExponential(3)}`);
+    }
+    if (sr.timestamp_utc) lines.push(`- **Run Timestamp (UTC):** ${sr.timestamp_utc}`);
+    const restrainedJoints = model.joints.filter((j) => j.restraint_id);
+    if (restrainedJoints.length > 0 && sr.reactions) {
+      lines.push("");
+      lines.push(`### Support Reactions (${u.force}, ${u.moment})`);
+      lines.push(`| Joint | FX | FY | FZ | MX | MY | MZ |`);
+      lines.push("| --- | --- | --- | --- | --- | --- | --- |");
+      for (const j of restrainedJoints) {
+        const rv = sr.reactions[j.id] ?? [0, 0, 0, 0, 0, 0];
+        lines.push(
+          `| ${j.id} | ${formatQuantity(rv[0], "force", unitSystem)} | ${formatQuantity(rv[1], "force", unitSystem)} | ${formatQuantity(rv[2], "force", unitSystem)} | ${formatQuantity(rv[3], "moment", unitSystem)} | ${formatQuantity(rv[4], "moment", unitSystem)} | ${formatQuantity(rv[5], "moment", unitSystem)} |`,
+        );
+      }
+      lines.push("");
+    }
+  }
   lines.push(`- **Agent Provider:** ${input.provider}`);
-  lines.push(`- **Citations:** ${input.citations.length ? input.citations.join("; ") : "6-DOF Direct Stiffness Solver"}`);
+  lines.push(`- **Citations:** ${input.citations.length ? input.citations.join("; ") : "6-DOF Direct Stiffness Sparse Solver"}`);
   lines.push("- All numeric results come from the SAP Cloud 6-DOF solver; no values are estimated by the AI.");
+  lines.push("");
+  lines.push("### Known Limitations");
+  lines.push("- Euler-Bernoulli small-deflection theory is used for frame elements (shear deformation not included in Milestone M1).");
+  lines.push("- Advanced nonlinear direct-integration (HHT-alpha), steady-state frequency response, PSD analysis, and edition-pinned Indonesian SNI code checks are scheduled for subsequent milestones.");
+  lines.push("- This automated report does not replace review and approval by a licensed structural engineer.");
   lines.push("");
 
   return lines.join("\n");

@@ -17,8 +17,10 @@ def test_w_shape_catalog_is_expanded_and_consistent() -> None:
     for prefix in expected_families:
         assert any(name.startswith(prefix) for name in W_SHAPE_CATALOG), f"Missing {prefix} shapes"
     for name, props in W_SHAPE_CATALOG.items():
-        assert set(props.keys()) >= {"area", "depth", "ix", "iy", "j", "weight"}, name
+        assert set(props.keys()) >= {"area", "depth", "ix", "iy", "j", "weight", "bf", "tf", "tw", "sx", "zx"}, name
         assert all(val > 0 for val in props.values()), name
+    assert abs(W_SHAPE_CATALOG["W8X18"]["zx"] - 0.000278580088) < 1e-12
+    assert abs(W_SHAPE_CATALOG["W14X68"]["zx"] - 0.00188451236) < 1e-12
 
 
 def test_end_to_end_agent_linear_static_steel_check_and_s2k_export(monkeypatch) -> None:

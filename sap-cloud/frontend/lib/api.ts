@@ -81,6 +81,12 @@ export interface LoadCasePayload {
   load_patterns: Record<string, number>;
 }
 
+export interface CombinationPayload {
+  id: string;
+  name?: string;
+  factors: Record<string, number>;
+}
+
 export interface FrameLoadPayload {
   id: string;
   frame_id: string;
@@ -120,7 +126,7 @@ export interface StructuralModelPayload {
   areas?: AreaPayload[];
   load_patterns?: LoadPatternPayload[];
   load_cases?: LoadCasePayload[];
-  combinations?: Record<string, unknown>[];
+  combinations?: CombinationPayload[];
   frame_loads?: FrameLoadPayload[];
   area_loads?: AreaLoadPayload[];
   joint_loads?: JointLoadPayload[];
@@ -138,14 +144,33 @@ export interface MemberStations {
   disp: [number, number, number][];
 }
 
+export interface StaticResultData {
+  displacements: Record<string, number[]>;
+  reactions: Record<string, number[]>;
+  member_forces: Record<string, number[]>;
+  member_stations: Record<string, MemberStations>;
+  area_stresses?: Record<string, Record<string, number>>;
+  equilibrium_residual?: number;
+}
+
 export interface LinearStaticResult {
   load_case_id: string | null;
+  case_results?: Record<string, StaticResultData>;
+  combinations?: Record<string, StaticResultData>;
+  governing_envelope?: Record<string, Record<string, number | string>>;
+  story_drifts?: Array<{ story: number; elevation_m: number; height_m: number; drift_ratio: number; limit: number; status: string }>;
+  area_stresses?: Record<string, Record<string, number>>;
   displacements: Record<string, number[]>;
   reactions: Record<string, number[]>;
   member_forces: Record<string, number[]>;
   member_stations: Record<string, MemberStations>;
   max_displacement_m: number;
   max_displacement_joint: string | null;
+  model_hash?: string;
+  solver_version?: string;
+  units?: string;
+  equilibrium_residual?: number;
+  timestamp_utc?: string;
 }
 
 export interface ModalResult {
@@ -162,6 +187,8 @@ export interface SpectrumParameters {
   tl: number;
   r: number;
   ie: number;
+  combination_method?: "SRSS" | "CQC";
+  damping_ratio?: number;
 }
 
 export interface SpectrumResult {
@@ -170,6 +197,9 @@ export interface SpectrumResult {
   participation_ratios: number[];
   pseudo_accelerations: number[];
   srss_base_shear: number;
+  base_shear?: number;
+  combination_method?: "SRSS" | "CQC";
+  damping_ratio?: number;
   parameters?: SpectrumParameters;
 }
 
@@ -187,6 +217,91 @@ export interface PushoverResult {
   roof_displacements: number[];
   base_shears: number[];
   converged: boolean;
+}
+
+export interface TimeHistoryResult {
+  times: number[];
+  monitored_joint_id: string;
+  monitored_dof: number;
+  displacement_history: number[];
+  velocity_history: number[];
+  acceleration_history: number[];
+  base_shear_history: number[];
+  peak_displacement_m: number;
+  peak_acceleration_mps2: number;
+  peak_base_shear_n: number;
+  residual_displacement_m: number;
+  max_energy_balance_error: number;
+  damping_model: string;
+  alpha_m: number;
+  beta_k: number;
+  alpha_os?: number | null;
+  alpha_alt?: number | null;
+  method: string;
+  solver_version: string;
+  mass_formulation: string;
+  units: string;
+  model_hash: string;
+  timestamp_utc: string;
+  energy_summary?: Record<string, number>;
+}
+
+export interface SteadyStateResult {
+  frequencies_hz: number[];
+  magnitudes: number[];
+  phases_rad: number[];
+  resonance_frequency_hz: number;
+  peak_magnitude: number;
+  monitored_joint_id: string;
+  monitored_dof: number;
+  damping_ratio: number;
+  solver_version: string;
+  units: string;
+  model_hash: string;
+  timestamp_utc: string;
+}
+
+export interface PSDResult {
+  frequencies_hz: number[];
+  input_psd: number[];
+  output_psd: number[];
+  rms_response: number;
+  peak_psd_frequency_hz: number;
+  monitored_joint_id: string;
+  monitored_dof: number;
+  damping_ratio: number;
+  solver_version: string;
+  units: string;
+  model_hash: string;
+  timestamp_utc: string;
+}
+
+export interface SniSeismicStoryResult {
+  story: number;
+  weight_kn: number;
+  height_m: number;
+  cumulative_height_m: number;
+  force_kn: number;
+  story_shear_kn: number;
+}
+
+export interface SniSeismicResult {
+  code_name: string;
+  code_edition: string;
+  total_height_m: number;
+  total_weight_kn: number;
+  approximate_period_s: number;
+  cs_raw: number;
+  cs_max: number;
+  cs_min: number;
+  cs_governing: number;
+  base_shear_kn: number;
+  k_exponent: number;
+  governing_clause: string;
+  stories: SniSeismicStoryResult[];
+  warnings: string[];
+  calculation_trace: string[];
+  timestamp_utc: string;
 }
 
 export interface AnalysisSummary {
@@ -211,6 +326,13 @@ export interface DesignCheck {
   ratio: number;
   status: "PASS" | "FAIL" | string;
   recommended_section?: string;
+  axial_ratio?: number;
+  moment_ratio?: number;
+  shear_ratio?: number;
+  governing_equation?: string;
+  phi_pn?: number;
+  phi_mn?: number;
+  phi_vn?: number;
 }
 
 export interface ConcreteCheck {
@@ -379,6 +501,197 @@ export function runPushover(
     method: "POST",
     body: JSON.stringify({ model, steps }),
   });
+}
+
+export function runTimeHistory(
+  model: StructuralModelPayload,
+  options: { dt?: number; duration_s?: number; damping_ratio?: number; method?: "newmark" | "hht"; alpha_os?: number },
+): Promise<TimeHistoryResult> {
+  const endpoint = options.method === "hht" ? "/analysis/hht-alpha" : "/analysis/time-history";
+  return requestJson<TimeHistoryResult>(endpoint, {
+    method: "POST",
+    body: JSON.stringify({
+      model,
+      dt: options.dt ?? 0.01,
+      duration_s: options.duration_s ?? 2.0,
+      damping_ratio: options.damping_ratio ?? 0.05,
+      ...(options.method === "hht" ? { alpha_os: options.alpha_os ?? 0.9 } : {}),
+    }),
+  });
+}
+
+export function runSteadyStateFrf(
+  model: StructuralModelPayload,
+  options: { freq_min_hz?: number; freq_max_hz?: number; n_points?: number; damping_ratio?: number; force_amplitude?: number },
+): Promise<SteadyStateResult> {
+  return requestJson<SteadyStateResult>("/analysis/steady-state", {
+    method: "POST",
+    body: JSON.stringify({
+      model,
+      freq_min_hz: options.freq_min_hz ?? 0.2,
+      freq_max_hz: options.freq_max_hz ?? 15.0,
+      n_points: options.n_points ?? 80,
+      damping_ratio: options.damping_ratio ?? 0.05,
+      force_amplitude: options.force_amplitude ?? 1000.0,
+    }),
+  });
+}
+
+export function runPsdAnalysis(
+  model: StructuralModelPayload,
+  options: { freq_min_hz?: number; freq_max_hz?: number; n_points?: number; input_psd_value?: number; damping_ratio?: number },
+): Promise<PSDResult> {
+  return requestJson<PSDResult>("/analysis/psd", {
+    method: "POST",
+    body: JSON.stringify({
+      model,
+      freq_min_hz: options.freq_min_hz ?? 0.2,
+      freq_max_hz: options.freq_max_hz ?? 15.0,
+      n_points: options.n_points ?? 80,
+      input_psd_value: options.input_psd_value ?? 1000.0,
+      damping_ratio: options.damping_ratio ?? 0.05,
+    }),
+  });
+}
+
+export interface SniDesignTrace {
+  member_id: string;
+  load_combination: string;
+  code_name: string;
+  code_edition: string;
+  limit_state: string;
+  demand: number;
+  capacity: number;
+  utilization_ratio: number;
+  status: string;
+  governing_clause: string;
+  warnings: string[];
+  calculation_trace: string[];
+}
+
+export function runSniSeismic(params: {
+  story_weights_kn: number[];
+  story_heights_m: number[];
+  sds: number;
+  sd1: number;
+  r_factor: number;
+  ie_factor?: number;
+  ct?: number;
+  x_exp?: number;
+  tl_s?: number;
+}): Promise<SniSeismicResult> {
+  return requestJson<SniSeismicResult>("/design/sni/seismic", {
+    method: "POST",
+    body: JSON.stringify(params),
+  });
+}
+
+export function runSniConcreteBeam(params: {
+  member_id: string;
+  width_m: number;
+  depth_m: number;
+  factored_moment_knm: number;
+  factored_shear_kn: number;
+  fc_mpa?: number;
+  fy_mpa?: number;
+}): Promise<SniDesignTrace> {
+  return requestJson<SniDesignTrace>("/design/sni/concrete-beam", {
+    method: "POST",
+    body: JSON.stringify(params),
+  });
+}
+
+export function runSniSeismicSteel(params: {
+  member_id: string;
+  designation: string;
+  ductility_class?: string;
+  fy_mpa?: number;
+  sum_mpc_knm?: number;
+  sum_mpb_knm?: number;
+}): Promise<SniDesignTrace> {
+  return requestJson<SniDesignTrace>("/design/sni/seismic-steel", {
+    method: "POST",
+    body: JSON.stringify(params),
+  });
+}
+
+export function importIfc(text: string): Promise<StructuralModelPayload> {
+  return requestJson<StructuralModelPayload>("/import/ifc", {
+    method: "POST",
+    body: JSON.stringify({ text }),
+  });
+}
+
+export function exportIfc(model: StructuralModelPayload): Promise<{ text: string }> {
+  return requestJson<{ text: string }>("/export/ifc", {
+    method: "POST",
+    body: JSON.stringify({ model }),
+  });
+}
+
+export interface ModelVersionRecord {
+  version_id: string;
+  project_id: string;
+  tenant_id: string;
+  model_hash: string;
+  author: string;
+  role: string;
+  change_summary: string;
+  created_at_utc: string;
+}
+
+export interface ApprovalRecord {
+  approval_id: string;
+  model_version_id: string;
+  reviewer_id: string;
+  reviewer_role: string;
+  professional_auth: string;
+  code_editions: string[];
+  decision: string;
+  notes: string;
+  created_at_utc: string;
+}
+
+export function commitModelVersion(
+  projectId: string,
+  model: StructuralModelPayload,
+  changeSummary: string,
+  role = "modeler",
+): Promise<ModelVersionRecord> {
+  return requestJson<ModelVersionRecord>(`/v1/models/${projectId}/versions`, {
+    method: "POST",
+    headers: { "X-User-Id": "studio-user", "X-User-Role": role },
+    body: JSON.stringify({ model, change_summary: changeSummary, source: "studio-ui" }),
+  });
+}
+
+export function listModelVersions(projectId: string): Promise<{ versions: ModelVersionRecord[] }> {
+  return requestJson<{ versions: ModelVersionRecord[] }>(`/v1/models/${projectId}/versions`);
+}
+
+export function createApproval(params: {
+  model_version_id: string;
+  professional_auth: string;
+  code_editions: string[];
+  decision: string;
+  notes?: string;
+  role?: string;
+}): Promise<ApprovalRecord> {
+  return requestJson<ApprovalRecord>("/v1/approvals", {
+    method: "POST",
+    headers: { "X-User-Id": "studio-reviewer", "X-User-Role": params.role ?? "approver" },
+    body: JSON.stringify({
+      model_version_id: params.model_version_id,
+      professional_auth: params.professional_auth,
+      code_editions: params.code_editions,
+      decision: params.decision,
+      notes: params.notes ?? "",
+    }),
+  });
+}
+
+export function listApprovals(): Promise<{ approvals: ApprovalRecord[] }> {
+  return requestJson<{ approvals: ApprovalRecord[] }>("/v1/approvals");
 }
 
 export function runSteelCheck(params: {

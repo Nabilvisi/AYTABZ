@@ -1,0 +1,2473 @@
+openapi: 3.1.0
+info:
+  title: SAP Cloud API
+  description: Clean-room OpenAPI 3.1 reconstruction of SAP-Cloud Structural Engineering
+    API (original structeng_openapi.yaml was not supplied).
+  version: 0.1.0
+paths:
+  /health:
+    get:
+      summary: Health
+      operationId: health_health_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: string
+                type: object
+                title: Response Health Health Get
+  /analysis/jobs:
+    post:
+      summary: Submit Analysis
+      operationId: submit_analysis_analysis_jobs_post
+      parameters:
+      - name: backend
+        in: query
+        required: false
+        schema:
+          type: string
+          default: direct_stiffness
+          title: Backend
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AnalysisRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties:
+                  type: string
+                title: Response Submit Analysis Analysis Jobs Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /analysis/jobs/{job_id}:
+    get:
+      summary: Analysis Status
+      operationId: analysis_status_analysis_jobs__job_id__get
+      parameters:
+      - name: job_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Job Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Analysis Status Analysis Jobs  Job Id  Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /analysis/jobs/{job_id}/result:
+    get:
+      summary: Analysis Result
+      operationId: analysis_result_analysis_jobs__job_id__result_get
+      parameters:
+      - name: job_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Job Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Analysis Result Analysis Jobs  Job Id  Result Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /analysis/jobs/{job_id}/stream:
+    get:
+      summary: Analysis Stream
+      operationId: analysis_stream_analysis_jobs__job_id__stream_get
+      parameters:
+      - name: job_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Job Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /import/s2k:
+    post:
+      summary: Import S2K
+      operationId: import_s2k_import_s2k_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              additionalProperties:
+                type: string
+              type: object
+              title: Text
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Import S2K Import S2K Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /export/s2k:
+    post:
+      summary: Export S2K
+      operationId: export_s2k_export_s2k_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              additionalProperties: true
+              type: object
+              title: Payload
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: string
+                type: object
+                title: Response Export S2K Export S2K Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /import/ifc:
+    post:
+      summary: Import Ifc Endpoint
+      operationId: import_ifc_endpoint_import_ifc_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              additionalProperties: true
+              type: object
+              title: Payload
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Import Ifc Endpoint Import Ifc Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /export/ifc:
+    post:
+      summary: Export Ifc Endpoint
+      operationId: export_ifc_endpoint_export_ifc_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              additionalProperties: true
+              type: object
+              title: Payload
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: string
+                type: object
+                title: Response Export Ifc Endpoint Export Ifc Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /agent/run:
+    post:
+      summary: Agent Run
+      operationId: agent_run_agent_run_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgentRunRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Agent Run Agent Run Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /analysis/linear-static:
+    post:
+      summary: Linear Static Analysis
+      operationId: linear_static_analysis_analysis_linear_static_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              additionalProperties: true
+              type: object
+              title: Payload
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Linear Static Analysis Analysis Linear Static Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /analysis/modal:
+    post:
+      summary: Modal Analysis
+      operationId: modal_analysis_analysis_modal_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              additionalProperties: true
+              type: object
+              title: Payload
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Modal Analysis Analysis Modal Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /analysis/spectrum:
+    post:
+      summary: Spectrum Analysis
+      operationId: spectrum_analysis_analysis_spectrum_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              additionalProperties: true
+              type: object
+              title: Payload
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Spectrum Analysis Analysis Spectrum Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /analysis/pushover:
+    post:
+      summary: Pushover Analysis
+      operationId: pushover_analysis_analysis_pushover_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              additionalProperties: true
+              type: object
+              title: Payload
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Pushover Analysis Analysis Pushover Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /analysis/p-delta:
+    post:
+      summary: P Delta Analysis
+      operationId: p_delta_analysis_analysis_p_delta_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              additionalProperties: true
+              type: object
+              title: Payload
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response P Delta Analysis Analysis P Delta Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /analysis/buckling:
+    post:
+      summary: Buckling Analysis
+      operationId: buckling_analysis_analysis_buckling_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              additionalProperties: true
+              type: object
+              title: Payload
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Buckling Analysis Analysis Buckling Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /analysis/corotational:
+    post:
+      summary: Corotational Cantilever Analysis
+      operationId: corotational_analysis_endpoint_analysis_corotational_post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                length:
+                  type: number
+                ea:
+                  type: number
+                ei:
+                  type: number
+                tip_load_y:
+                  type: number
+                n_elements:
+                  type: integer
+                  default: 10
+                n_steps:
+                  type: integer
+                  default: 10
+              required: [length, ea, ei, tip_load_y]
+      responses:
+        '200':
+          description: Corotational response including load steps and tip displacement.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '422':
+          description: Invalid analysis input.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /analysis/corotational-3d:
+    post:
+      summary: 3D Corotational Frame Analysis
+      operationId: corotational_3d_analysis_endpoint_analysis_corotational_3d_post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                model:
+                  type: object
+                  additionalProperties: true
+                load_factor:
+                  type: number
+                  default: 1.0
+                n_steps:
+                  type: integer
+                  default: 10
+                tol:
+                  type: number
+                  default: 1.0e-7
+                max_iter:
+                  type: integer
+                  default: 30
+              required: [model]
+      responses:
+        '200':
+          description: 3D corotational large-rotation displacements, convergence status, and provenance.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '422':
+          description: Invalid model or analysis input.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /analysis/frame-pushover:
+    post:
+      summary: Nonlinear Frame Pushover Analysis
+      operationId: frame_pushover_endpoint_analysis_frame_pushover_post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                model:
+                  $ref: '#/components/schemas/StructuralModel'
+                target_lateral_load:
+                  type: number
+                  default: 200000
+                steps:
+                  type: integer
+                  default: 20
+                fy_mpa:
+                  type: number
+                  default: 345
+              required: [model]
+      responses:
+        '200':
+          description: Nonlinear frame capacity-curve response.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '422':
+          description: Invalid model or analysis input.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /analysis/fiber-moment-curvature:
+    post:
+      summary: Fiber Section Moment-Curvature Analysis
+      operationId: fiber_moment_curvature_endpoint_analysis_fiber_moment_curvature_post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                kind:
+                  type: string
+                  enum: [w_shape, rc_beam, rectangular_steel]
+                  default: w_shape
+                designation:
+                  type: string
+                  default: W14X68
+                width_m:
+                  type: number
+                height_m:
+                  type: number
+                depth_m:
+                  type: number
+                as_bot_m2:
+                  type: number
+                d_bot_m:
+                  type: number
+                axial_load_n:
+                  type: number
+                  default: 0
+                max_curvature:
+                  type: number
+                  default: 0.06
+                n_steps:
+                  type: integer
+                  default: 40
+                fy_mpa:
+                  type: number
+                  default: 345
+                fc_mpa:
+                  type: number
+                  default: 28
+      responses:
+        '200':
+          description: Fiber-section moment-curvature response.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '422':
+          description: Invalid section or analysis input.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /analysis/time-history:
+    post:
+      summary: Time History Analysis
+      operationId: time_history_analysis_analysis_time_history_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              additionalProperties: true
+              type: object
+              title: Payload
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Time History Analysis Analysis Time History Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /analysis/hht-alpha:
+    post:
+      summary: Hht Alpha Analysis
+      operationId: hht_alpha_analysis_analysis_hht_alpha_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              additionalProperties: true
+              type: object
+              title: Payload
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Hht Alpha Analysis Analysis Hht Alpha Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /analysis/steady-state:
+    post:
+      summary: Steady State Analysis
+      operationId: steady_state_analysis_analysis_steady_state_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              additionalProperties: true
+              type: object
+              title: Payload
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Steady State Analysis Analysis Steady State Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /analysis/psd:
+    post:
+      summary: Psd Analysis Endpoint
+      operationId: psd_analysis_endpoint_analysis_psd_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              additionalProperties: true
+              type: object
+              title: Payload
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Psd Analysis Endpoint Analysis Psd Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /analysis/capabilities:
+    get:
+      summary: Analysis Capabilities
+      operationId: analysis_capabilities_analysis_capabilities_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Analysis Capabilities Analysis Capabilities Get
+  /design/steel:
+    post:
+      summary: Steel Design
+      operationId: steel_design_design_steel_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              additionalProperties: true
+              type: object
+              title: Payload
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Steel Design Design Steel Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /design/concrete:
+    post:
+      summary: Concrete Design
+      operationId: concrete_design_design_concrete_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              additionalProperties: true
+              type: object
+              title: Payload
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Concrete Design Design Concrete Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /design/concrete-column:
+    post:
+      summary: Concrete Column Design
+      operationId: concrete_column_design_design_concrete_column_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              additionalProperties: true
+              type: object
+              title: Payload
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Concrete Column Design Design Concrete Column Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /design/codes:
+    get:
+      summary: List Design Codes
+      operationId: list_design_codes_design_codes_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response List Design Codes Design Codes Get
+  /design/sni/seismic:
+    post:
+      summary: Sni Seismic Endpoint
+      operationId: sni_seismic_endpoint_design_sni_seismic_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              additionalProperties: true
+              type: object
+              title: Payload
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Sni Seismic Endpoint Design Sni Seismic Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /design/sni/steel:
+    post:
+      summary: Sni Steel Endpoint
+      operationId: sni_steel_endpoint_design_sni_steel_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              additionalProperties: true
+              type: object
+              title: Payload
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Sni Steel Endpoint Design Sni Steel Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /design/sni/optimize:
+    post:
+      summary: Sni Optimize Endpoint
+      operationId: sni_optimize_endpoint_design_sni_optimize_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              additionalProperties: true
+              type: object
+              title: Payload
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Sni Optimize Endpoint Design Sni Optimize Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /design/sni/concrete-beam:
+    post:
+      summary: Sni Concrete Beam Endpoint
+      operationId: sni_concrete_beam_endpoint_design_sni_concrete_beam_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              additionalProperties: true
+              type: object
+              title: Payload
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Sni Concrete Beam Endpoint Design Sni Concrete Beam
+                  Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /design/sni/concrete-column:
+    post:
+      summary: Sni Concrete Column Endpoint
+      operationId: sni_concrete_column_endpoint_design_sni_concrete_column_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              additionalProperties: true
+              type: object
+              title: Payload
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Sni Concrete Column Endpoint Design Sni Concrete Column
+                  Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /design/sni/seismic-steel:
+    post:
+      summary: Sni Seismic Steel Endpoint
+      operationId: sni_seismic_steel_endpoint_design_sni_seismic_steel_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              additionalProperties: true
+              type: object
+              title: Payload
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Sni Seismic Steel Endpoint Design Sni Seismic Steel
+                  Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /design/sni/connection:
+    post:
+      summary: SNI 7972 Steel Connection Check
+      operationId: sni_connection_endpoint_design_sni_connection_post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                connection_id:
+                  type: string
+                shear_demand_kn:
+                  type: number
+                tension_demand_kn:
+                  type: number
+                  default: 0
+                n_bolts:
+                  type: integer
+                  default: 4
+                bolt_diameter_mm:
+                  type: number
+                  default: 20
+                fub_mpa:
+                  type: number
+                  default: 825
+                plate_thickness_mm:
+                  type: number
+                  default: 12
+                plate_fu_mpa:
+                  type: number
+                  default: 400
+              required: [connection_id, shear_demand_kn]
+      responses:
+        '200':
+          description: SNI 7972 connection design check result.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '422':
+          description: Invalid connection input.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /design/eurocode/steel:
+    post:
+      summary: Eurocode 3 Steel Member Check
+      operationId: eurocode_steel_endpoint_design_eurocode_steel_post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                member_id:
+                  type: string
+                designation:
+                  type: string
+                  default: W12X40
+                axial_demand_kn:
+                  type: number
+                  default: 0
+                moment_demand_knm:
+                  type: number
+                  default: 0
+                shear_demand_kn:
+                  type: number
+                  default: 0
+                fy_mpa:
+                  type: number
+                  default: 355
+              required: [member_id]
+      responses:
+        '200':
+          description: EN 1993-1-1 steel member check result.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '422':
+          description: Invalid steel design input.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /design/eurocode/concrete:
+    post:
+      summary: Eurocode 2 Concrete Beam Check
+      operationId: eurocode_concrete_endpoint_design_eurocode_concrete_post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                member_id:
+                  type: string
+                width_m:
+                  type: number
+                depth_m:
+                  type: number
+                moment_demand_knm:
+                  type: number
+                shear_demand_kn:
+                  type: number
+                fck_mpa:
+                  type: number
+                  default: 30
+                fyk_mpa:
+                  type: number
+                  default: 500
+                as_mm2:
+                  type: number
+                  default: 1200
+              required: [member_id, width_m, depth_m, moment_demand_knm, shear_demand_kn]
+      responses:
+        '200':
+          description: EN 1992-1-1 concrete beam check result.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '422':
+          description: Invalid concrete design input.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /v1/ai/tools:
+    get:
+      summary: List Ai Tools
+      operationId: list_ai_tools_v1_ai_tools_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response List Ai Tools V1 Ai Tools Get
+  /v1/models/{project_id}/versions:
+    post:
+      summary: Commit Model Version Endpoint
+      operationId: commit_model_version_endpoint_v1_models__project_id__versions_post
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Project Id
+      - name: authorization
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Authorization
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: anonymous
+          title: X-User-Id
+      - name: x-user-role
+        in: header
+        required: false
+        schema:
+          type: string
+          default: modeler
+          title: X-User-Role
+      - name: x-tenant-id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: default
+          title: X-Tenant-Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              title: Payload
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    get:
+      summary: List Model Versions Endpoint
+      operationId: list_model_versions_endpoint_v1_models__project_id__versions_get
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Project Id
+      - name: authorization
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Authorization
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: anonymous
+          title: X-User-Id
+      - name: x-user-role
+        in: header
+        required: false
+        schema:
+          type: string
+          default: modeler
+          title: X-User-Role
+      - name: x-tenant-id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: default
+          title: X-Tenant-Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /v1/models/versions/{version_id}:
+    get:
+      summary: Get Model Version Endpoint
+      operationId: get_model_version_endpoint_v1_models_versions__version_id__get
+      parameters:
+      - name: version_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Version Id
+      - name: authorization
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Authorization
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: anonymous
+          title: X-User-Id
+      - name: x-user-role
+        in: header
+        required: false
+        schema:
+          type: string
+          default: modeler
+          title: X-User-Role
+      - name: x-tenant-id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: default
+          title: X-Tenant-Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /v1/analysis-jobs:
+    post:
+      summary: Submit V1 Analysis Job
+      operationId: submit_v1_analysis_job_v1_analysis_jobs_post
+      parameters:
+      - name: idempotency-key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency-Key
+      - name: authorization
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Authorization
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: anonymous
+          title: X-User-Id
+      - name: x-user-role
+        in: header
+        required: false
+        schema:
+          type: string
+          default: analyst
+          title: X-User-Role
+      - name: x-tenant-id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: default
+          title: X-Tenant-Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              title: Payload
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /v1/analysis-jobs/{job_id}:
+    get:
+      summary: Get V1 Analysis Job
+      operationId: get_v1_analysis_job_v1_analysis_jobs__job_id__get
+      parameters:
+      - name: job_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Job Id
+      - name: authorization
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Authorization
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: anonymous
+          title: X-User-Id
+      - name: x-user-role
+        in: header
+        required: false
+        schema:
+          type: string
+          default: analyst
+          title: X-User-Role
+      - name: x-tenant-id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: default
+          title: X-Tenant-Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    delete:
+      summary: Cancel V1 Analysis Job
+      operationId: cancel_v1_analysis_job_v1_analysis_jobs__job_id__delete
+      parameters:
+      - name: job_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Job Id
+      - name: authorization
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Authorization
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: anonymous
+          title: X-User-Id
+      - name: x-user-role
+        in: header
+        required: false
+        schema:
+          type: string
+          default: analyst
+          title: X-User-Role
+      - name: x-tenant-id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: default
+          title: X-Tenant-Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /v1/analysis-jobs/{job_id}/results:
+    get:
+      summary: Get V1 Analysis Job Results
+      operationId: get_v1_analysis_job_results_v1_analysis_jobs__job_id__results_get
+      parameters:
+      - name: job_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Job Id
+      - name: authorization
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Authorization
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: anonymous
+          title: X-User-Id
+      - name: x-user-role
+        in: header
+        required: false
+        schema:
+          type: string
+          default: analyst
+          title: X-User-Role
+      - name: x-tenant-id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: default
+          title: X-Tenant-Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /v1/approvals:
+    post:
+      summary: Create Approval Endpoint
+      operationId: create_approval_endpoint_v1_approvals_post
+      parameters:
+      - name: authorization
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Authorization
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: anonymous
+          title: X-User-Id
+      - name: x-user-role
+        in: header
+        required: false
+        schema:
+          type: string
+          default: modeler
+          title: X-User-Role
+      - name: x-tenant-id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: default
+          title: X-Tenant-Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              title: Payload
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    get:
+      summary: List Approvals Endpoint
+      operationId: list_approvals_endpoint_v1_approvals_get
+      parameters:
+      - name: authorization
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Authorization
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: anonymous
+          title: X-User-Id
+      - name: x-user-role
+        in: header
+        required: false
+        schema:
+          type: string
+          default: modeler
+          title: X-User-Role
+      - name: x-tenant-id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: default
+          title: X-Tenant-Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /v1/audit-events:
+    get:
+      summary: List Audit Events Endpoint
+      operationId: list_audit_events_endpoint_v1_audit_events_get
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          default: 100
+          title: Limit
+      - name: authorization
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Authorization
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: anonymous
+          title: X-User-Id
+      - name: x-user-role
+        in: header
+        required: false
+        schema:
+          type: string
+          default: modeler
+          title: X-User-Role
+      - name: x-tenant-id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: default
+          title: X-Tenant-Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+components:
+  schemas:
+    AgentMessage:
+      properties:
+        role:
+          type: string
+          title: Role
+        content:
+          type: string
+          title: Content
+      additionalProperties: false
+      type: object
+      required:
+      - role
+      - content
+      title: AgentMessage
+    AgentRunRequest:
+      properties:
+        prompt:
+          type: string
+          minLength: 1
+          title: Prompt
+        model:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Model
+        selected_member_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Selected Member Id
+        history:
+          items:
+            $ref: '#/components/schemas/AgentMessage'
+          type: array
+          title: History
+      additionalProperties: false
+      type: object
+      required:
+      - prompt
+      title: AgentRunRequest
+    AnalysisRequest:
+      properties:
+        model:
+          $ref: '#/components/schemas/StructuralModel'
+        analysis:
+          type: string
+          title: Analysis
+          default: linear_static
+        load_case_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Load Case Id
+      additionalProperties: false
+      type: object
+      required:
+      - model
+      title: AnalysisRequest
+    Area:
+      properties:
+        id:
+          type: string
+          minLength: 1
+          title: Id
+        joint_ids:
+          items:
+            type: string
+          type: array
+          maxItems: 4
+          minItems: 3
+          title: Joint Ids
+        section_id:
+          type: string
+          minLength: 1
+          title: Section Id
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - joint_ids
+      - section_id
+      title: Area
+    AreaLoad:
+      properties:
+        id:
+          type: string
+          minLength: 1
+          title: Id
+        area_id:
+          type: string
+          minLength: 1
+          title: Area Id
+        pattern_id:
+          type: string
+          minLength: 1
+          title: Pattern Id
+        type:
+          type: string
+          enum:
+          - uniform
+          - temperature
+          title: Type
+          default: uniform
+        direction:
+          type: string
+          enum:
+          - FZ
+          - TEMP
+          title: Direction
+          default: FZ
+        value:
+          type: number
+          title: Value
+          default: 0.0
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - area_id
+      - pattern_id
+      title: AreaLoad
+    AreaSection:
+      properties:
+        id:
+          type: string
+          minLength: 1
+          title: Id
+        material_id:
+          type: string
+          minLength: 1
+          title: Material Id
+        thickness:
+          type: number
+          exclusiveMinimum: 0.0
+          title: Thickness
+        type:
+          type: string
+          enum:
+          - shell
+          - membrane
+          - plate
+          title: Type
+          default: shell
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - material_id
+      - thickness
+      title: AreaSection
+    CircularSection:
+      properties:
+        kind:
+          type: string
+          const: circular
+          title: Kind
+          default: circular
+        id:
+          type: string
+          minLength: 1
+          title: Id
+        material_id:
+          type: string
+          minLength: 1
+          title: Material Id
+        diameter:
+          type: number
+          exclusiveMinimum: 0.0
+          title: Diameter
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - material_id
+      - diameter
+      title: CircularSection
+    Frame:
+      properties:
+        id:
+          type: string
+          minLength: 1
+          title: Id
+        joint_i_id:
+          type: string
+          minLength: 1
+          title: Joint I Id
+        joint_j_id:
+          type: string
+          minLength: 1
+          title: Joint J Id
+        section_id:
+          type: string
+          minLength: 1
+          title: Section Id
+        releases_i:
+          items:
+            type: boolean
+          type: array
+          maxItems: 6
+          minItems: 6
+          title: Releases I
+        releases_j:
+          items:
+            type: boolean
+          type: array
+          maxItems: 6
+          minItems: 6
+          title: Releases J
+        offset_i:
+          items:
+            type: number
+          type: array
+          maxItems: 3
+          minItems: 3
+          title: Offset I
+        offset_j:
+          items:
+            type: number
+          type: array
+          maxItems: 3
+          minItems: 3
+          title: Offset J
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - joint_i_id
+      - joint_j_id
+      - section_id
+      title: Frame
+    FrameLoad:
+      properties:
+        id:
+          type: string
+          minLength: 1
+          title: Id
+        frame_id:
+          type: string
+          minLength: 1
+          title: Frame Id
+        pattern_id:
+          type: string
+          minLength: 1
+          title: Pattern Id
+        type:
+          type: string
+          enum:
+          - point
+          - distributed
+          - temperature
+          title: Type
+          default: distributed
+        direction:
+          type: string
+          enum:
+          - P
+          - V2
+          - V3
+          - T
+          - M2
+          - M3
+          - TEMP
+          title: Direction
+          default: P
+        relative_positions:
+          items:
+            type: number
+          type: array
+          title: Relative Positions
+        values:
+          items:
+            type: number
+          type: array
+          title: Values
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - frame_id
+      - pattern_id
+      title: FrameLoad
+    HTTPValidationError:
+      properties:
+        detail:
+          items:
+            $ref: '#/components/schemas/ValidationError'
+          type: array
+          title: Detail
+      type: object
+      title: HTTPValidationError
+    IShapeSection:
+      properties:
+        kind:
+          type: string
+          const: i_shape
+          title: Kind
+          default: i_shape
+        id:
+          type: string
+          minLength: 1
+          title: Id
+        material_id:
+          type: string
+          minLength: 1
+          title: Material Id
+        depth:
+          type: number
+          exclusiveMinimum: 0.0
+          title: Depth
+        width:
+          type: number
+          exclusiveMinimum: 0.0
+          title: Width
+        web_thickness:
+          type: number
+          exclusiveMinimum: 0.0
+          title: Web Thickness
+        flange_thickness:
+          type: number
+          exclusiveMinimum: 0.0
+          title: Flange Thickness
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - material_id
+      - depth
+      - width
+      - web_thickness
+      - flange_thickness
+      title: IShapeSection
+    Joint:
+      properties:
+        id:
+          type: string
+          minLength: 1
+          title: Id
+        position:
+          items:
+            type: number
+          type: array
+          maxItems: 3
+          minItems: 3
+          title: Position
+        restraint_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Restraint Id
+        spring_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Spring Id
+        diaphragm_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Diaphragm Id
+        mass:
+          anyOf:
+          - items:
+              type: number
+            type: array
+            maxItems: 3
+            minItems: 3
+          - type: 'null'
+          title: Mass
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - position
+      title: Joint
+    JointLoad:
+      properties:
+        id:
+          type: string
+          minLength: 1
+          title: Id
+        joint_id:
+          type: string
+          minLength: 1
+          title: Joint Id
+        pattern_id:
+          type: string
+          minLength: 1
+          title: Pattern Id
+        values:
+          items:
+            type: number
+          type: array
+          maxItems: 6
+          minItems: 6
+          title: Values
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - joint_id
+      - pattern_id
+      title: JointLoad
+    LoadCase:
+      properties:
+        id:
+          type: string
+          minLength: 1
+          title: Id
+        name:
+          type: string
+          minLength: 1
+          title: Name
+        type:
+          type: string
+          enum:
+          - linear_static
+          - modal
+          - response_spectrum
+          - time_history
+          title: Type
+          default: linear_static
+        load_patterns:
+          additionalProperties:
+            type: number
+          type: object
+          title: Load Patterns
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - name
+      title: LoadCase
+    LoadCombination:
+      properties:
+        id:
+          type: string
+          minLength: 1
+          title: Id
+        name:
+          type: string
+          minLength: 1
+          title: Name
+        type:
+          type: string
+          enum:
+          - strength
+          - serviceability
+          - admissible
+          title: Type
+          default: strength
+        factors:
+          additionalProperties:
+            type: number
+          type: object
+          title: Factors
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - name
+      title: LoadCombination
+    LoadPattern:
+      properties:
+        id:
+          type: string
+          minLength: 1
+          title: Id
+        name:
+          type: string
+          minLength: 1
+          title: Name
+        type:
+          type: string
+          enum:
+          - DEAD
+          - LIVE
+          - WIND
+          - SEISMIC
+          - TEMPERATURE
+          - OTHER
+          title: Type
+          default: OTHER
+        self_weight_multiplier:
+          type: number
+          title: Self Weight Multiplier
+          default: 0.0
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - name
+      title: LoadPattern
+    Material:
+      properties:
+        id:
+          type: string
+          minLength: 1
+          title: Id
+        name:
+          type: string
+          minLength: 1
+          title: Name
+        type:
+          type: string
+          enum:
+          - steel
+          - concrete
+          - aluminum
+          - timber
+          - other
+          title: Type
+          default: other
+        elastic_modulus:
+          type: number
+          exclusiveMinimum: 0.0
+          title: Elastic Modulus
+        shear_modulus:
+          type: number
+          exclusiveMinimum: 0.0
+          title: Shear Modulus
+        poisson_ratio:
+          type: number
+          exclusiveMaximum: 0.5
+          minimum: 0.0
+          title: Poisson Ratio
+        density:
+          type: number
+          minimum: 0.0
+          title: Density
+        thermal_expansion:
+          type: number
+          minimum: 0.0
+          title: Thermal Expansion
+          default: 0.0
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - name
+      - elastic_modulus
+      - shear_modulus
+      - poisson_ratio
+      - density
+      title: Material
+    RectangularSection:
+      properties:
+        kind:
+          type: string
+          const: rectangular
+          title: Kind
+          default: rectangular
+        id:
+          type: string
+          minLength: 1
+          title: Id
+        material_id:
+          type: string
+          minLength: 1
+          title: Material Id
+        width:
+          type: number
+          exclusiveMinimum: 0.0
+          title: Width
+        height:
+          type: number
+          exclusiveMinimum: 0.0
+          title: Height
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - material_id
+      - width
+      - height
+      title: RectangularSection
+    Restraint:
+      properties:
+        id:
+          type: string
+          minLength: 1
+          title: Id
+        fixed:
+          items:
+            type: boolean
+          type: array
+          maxItems: 6
+          minItems: 6
+          title: Fixed
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - fixed
+      title: Restraint
+    RigidDiaphragm:
+      properties:
+        id:
+          type: string
+          minLength: 1
+          title: Id
+        master_joint_id:
+          type: string
+          minLength: 1
+          title: Master Joint Id
+        joint_ids:
+          items:
+            type: string
+          type: array
+          minItems: 2
+          title: Joint Ids
+        normal_axis:
+          type: string
+          enum:
+          - X
+          - Y
+          - Z
+          title: Normal Axis
+          default: Z
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - master_joint_id
+      - joint_ids
+      title: RigidDiaphragm
+    Spring:
+      properties:
+        id:
+          type: string
+          minLength: 1
+          title: Id
+        stiffness:
+          items:
+            type: number
+          type: array
+          maxItems: 6
+          minItems: 6
+          title: Stiffness
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      title: Spring
+    StructuralModel:
+      properties:
+        version:
+          type: string
+          title: Version
+          default: '1.0'
+        name:
+          type: string
+          minLength: 1
+          title: Name
+        units:
+          type: string
+          enum:
+          - SI
+          - kN_m_C
+          - kip_ft_F
+          - kip_in_F
+          - Tonf_m_C
+          title: Units
+          default: SI
+        materials:
+          items:
+            $ref: '#/components/schemas/Material'
+          type: array
+          title: Materials
+        frame_sections:
+          items:
+            oneOf:
+            - $ref: '#/components/schemas/IShapeSection'
+            - $ref: '#/components/schemas/WShapeSection'
+            - $ref: '#/components/schemas/RectangularSection'
+            - $ref: '#/components/schemas/CircularSection'
+            discriminator:
+              propertyName: kind
+              mapping:
+                circular: '#/components/schemas/CircularSection'
+                i_shape: '#/components/schemas/IShapeSection'
+                rectangular: '#/components/schemas/RectangularSection'
+                w_shape: '#/components/schemas/WShapeSection'
+          type: array
+          title: Frame Sections
+        area_sections:
+          items:
+            $ref: '#/components/schemas/AreaSection'
+          type: array
+          title: Area Sections
+        restraints:
+          items:
+            $ref: '#/components/schemas/Restraint'
+          type: array
+          title: Restraints
+        springs:
+          items:
+            $ref: '#/components/schemas/Spring'
+          type: array
+          title: Springs
+        diaphragms:
+          items:
+            $ref: '#/components/schemas/RigidDiaphragm'
+          type: array
+          title: Diaphragms
+        joints:
+          items:
+            $ref: '#/components/schemas/Joint'
+          type: array
+          title: Joints
+        frames:
+          items:
+            $ref: '#/components/schemas/Frame'
+          type: array
+          title: Frames
+        areas:
+          items:
+            $ref: '#/components/schemas/Area'
+          type: array
+          title: Areas
+        load_patterns:
+          items:
+            $ref: '#/components/schemas/LoadPattern'
+          type: array
+          title: Load Patterns
+        load_cases:
+          items:
+            $ref: '#/components/schemas/LoadCase'
+          type: array
+          title: Load Cases
+        combinations:
+          items:
+            $ref: '#/components/schemas/LoadCombination'
+          type: array
+          title: Combinations
+        frame_loads:
+          items:
+            $ref: '#/components/schemas/FrameLoad'
+          type: array
+          title: Frame Loads
+        area_loads:
+          items:
+            $ref: '#/components/schemas/AreaLoad'
+          type: array
+          title: Area Loads
+        joint_loads:
+          items:
+            $ref: '#/components/schemas/JointLoad'
+          type: array
+          title: Joint Loads
+      additionalProperties: false
+      type: object
+      required:
+      - name
+      title: StructuralModel
+    ValidationError:
+      properties:
+        loc:
+          items:
+            anyOf:
+            - type: string
+            - type: integer
+          type: array
+          title: Location
+        msg:
+          type: string
+          title: Message
+        type:
+          type: string
+          title: Error Type
+        input:
+          title: Input
+        ctx:
+          type: object
+          title: Context
+      type: object
+      required:
+      - loc
+      - msg
+      - type
+      title: ValidationError
+    WShapeSection:
+      properties:
+        kind:
+          type: string
+          const: w_shape
+          title: Kind
+          default: w_shape
+        id:
+          type: string
+          minLength: 1
+          title: Id
+        material_id:
+          type: string
+          minLength: 1
+          title: Material Id
+        designation:
+          type: string
+          minLength: 1
+          title: Designation
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - material_id
+      - designation
+      title: WShapeSection
